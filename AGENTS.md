@@ -7,7 +7,7 @@ before changing anything. Org-wide conventions:
 
 ## What this repo is
 
-**Status: `core/` and `ns3/` in progress (Phase 5, #6).** The core's first slice, the data path of ch. 4 (eq. 4.1 deposit on every packet, promiscuous reception, the forwarded-ID duplicate list, eq. 4.3 forwarding, the dead-end drop (the bounce a default-off option), periodic decay, the versioned header), builds and tests on its own and inside ns-3 as the contrib module `termite`, whose adapter carries it out on swarm-core's `SwarmRoutingBase` with the header on every data packet. It started once the fidelity sheet (#4) and the anchor-miss pre-registration ([#5](https://github.com/swarm-routing/Termite/issues/5#issuecomment-6757193490), accepted 2026-11-10) were in: golden rule 12 is met. Route requests and replies are in `core/` and the adapter (#200: RREQ walks, the answer rule, the RREP, held data released or dropped at the rreq timeout, through the `IRouterOutput` port; in ns-3 the held data waits in the base's deferred queue and every RREQ and RREP goes one hop on swarm-core's control sockets, #156). Hello, seed and next-hop failure come next; until a node hears a neighbour (hello, #201), a fresh network sends no RREQ and delivers nothing, so the module has no example and no determinism program yet. Update this file in the PR that adds each part.
+**Status: `core/` and `ns3/` in progress (Phase 5, #6).** The core's first slice, the data path of ch. 4 (eq. 4.1 deposit on every packet, promiscuous reception, the forwarded-ID duplicate list, eq. 4.3 forwarding, the dead-end drop (the bounce a default-off option), periodic decay, the versioned header), builds and tests on its own and inside ns-3 as the contrib module `termite`, whose adapter carries it out on swarm-core's `SwarmRoutingBase` with the header on every data packet. It started once the fidelity sheet (#4) and the anchor-miss pre-registration ([#5](https://github.com/swarm-routing/Termite/issues/5#issuecomment-6757193490), accepted 2026-11-10) were in: golden rule 12 is met. Route requests and replies are in `core/` and the adapter (#200: RREQ walks, the answer rule, the RREP, held data released or dropped at the rreq timeout, through the `IRouterOutput` port; in ns-3 the held data waits in the base's deferred queue and every RREQ and RREP goes one hop on swarm-core's control sockets, #156). Hello and seed are in both too (#201: hellos while a table is empty, a unicast reply per hello, one seed walk of TTL 4 per seed period), so a fresh network delivers: `ns3/examples/termite-grid.cc` (a 4 x 4 grid, no trail laid) is the `determinism:` program of `ns3.yml`. Next-hop failure (#202) comes next. Update this file in the PR that adds each part.
 
 Termite (Roth & Wicker; GLOBECOM 2003, SIDM 2005, Roth's 2005 Cornell dissertation) as a standalone hexagonal protocol: routing by stigmergy, where routing state rides inside **data** packets, there are no control ants, and forwarding is randomised multipath over a pheromone table. A simulator-agnostic `core/` and an ns-3 `ns3/` adapter (contrib module `termite`) linking against `swarm-core`. It replaces AntHocNet's `termite` comparator arm, whose v2.5.0 anchor **missed** (swarm-routing/AntHocNet#587).
 
@@ -25,6 +25,7 @@ ns3/        contrib module `termite` (GPL-2.0-only), compiling core/ on swarm-co
   model/termite-routing-protocol.*  the adapter: SwarmRoutingBase carrying out the core's decisions, promiscuous reception
   helper/termite-helper.*           TermiteHelper (swarm-core's SwarmRoutingHelper)
   helper/termite-bench-arms.cc      the `termite` arm of ns3-tools' routing-compare (built only beside routing-bench)
+  examples/termite-grid.cc          a fresh 4 x 4 grid that delivers (hello, seed, route discovery); the `determinism:` program
   test/termite-test-suite.cc        `test.py -s termite`: the core tests, header roundtrip and fuzz, the adapter on static topologies, determinism
 docs/       fidelity sheet (dissertation section -> implementation), parameters with sources, the anchor-miss analysis; observer.md (what the core reports, how data headers are counted)
 .github/workflows/core.yml   core/ alone: strict warnings, tests, ASan + UBSan, clang-tidy (org .clang-tidy, findings as errors), clang-format (check `core`)
@@ -94,11 +95,10 @@ container, also mount `swarm-routing/ns3-tools` at `/src/ns3-tools`, add
 --protocols=termite"` to `ns3-build-contrib`. CI passes `dependencies:
 swarm-core=swarm-routing/swarm-adapter-ns3@<a swarm-adapter-ns3 release>` and
 `routing-bench=swarm-routing/ns3-tools@<an ns3-tools release>:ns3/routing-bench` (releases; the same at `@main` in `canary-dependencies`, a non-blocking leg outside PRs) and runs that
-`routing-compare` line as the smoke. Until the core can learn a destination
-it has not heard from (#6), the arm delivers nothing there (PDR 0, every drop
-a route drop); the smoke checks that it registers and runs clean. The
-determinism gate (`determinism:` in ns3.yml) waits for an example that
-delivers; `test.py`'s determinism case covers the adapter meanwhile.
+`routing-compare` line as the smoke; it checks that the arm registers and
+runs clean. The determinism gate (`determinism:` in ns3.yml) runs
+`termite-grid --seed={seed}` (`ns3/examples/`): seed 1 twice byte-identical,
+seed 2 different.
 
 Benchmarks (#31, swarm-routing/.github#156): change tests and the anchor
 run here, released versions in swarm-routing/benchmarks (its ADR-0002).

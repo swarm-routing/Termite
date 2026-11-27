@@ -1,0 +1,224 @@
+// Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+// SPDX-License-Identifier: MIT OR GPL-2.0-only
+//
+// Hello and seed (#201): hellos while the table is empty, the reply, the
+// restart when the table empties, the seed's period and random walk, a static
+// grid with no traffic learning its neighbours and further nodes, and a fuzz
+// of control headers into a router.
+#include "termite-core-tests.h"
+
+#include <algorithm>
+
+namespace termite::core::test {
+
+namespace {
+
+/// Records what a router sends through its output port.
+struct Sink : IRouterOutput {
+    std::vector<Decision> control;
+    void sendControl(const Decision& d) override { control.push_back(d); }
+    void release(NodeAddress, const std::vector<Decision>&) override {}
+    void discard(NodeAddress, std::size_t) override {}
+    std::size_t count(PacketType type, RouteAction action) const {
+        return static_cast<std::size_t>(
+            std::count_if(control.begin(), control.end(), [type, action](const Decision& d) {
+                return d.action == action && d.message && d.message->type == type;
+            }));
+    }
+};
+
+PacketHeader hello(NodeAddress from, NodeAddress to, std::uint32_t id) {
+    return {PacketType::Hello, from, to, from, to, id, 1};
+}
+
+PacketHeader seedFrame(NodeAddress source, NodeAddress from, NodeAddress to, std::uint32_t id,
+                       std::uint8_t ttl) {
+    return {PacketType::Seed, source, kInvalidAddress, from, to, id, ttl};
+}
+
+}  // namespace
+
+void TestHelloWhileEmpty(Checker& c) {
+    Harness h(0);
+    Sink sink;
+    h.router.setOutput(&sink);
+    h.router.start();
+    h.events.runUntil(0.1);
+    c.check(sink.count(PacketType::Hello, RouteAction::Broadcast) == 1,
+            "an empty table: the first hello within U[0, 100 ms)");
+    const PacketHeader& first = *sink.control.front().message;
+    c.check(first.source == 0 && first.previousHop == 0 && first.destination == kInvalidAddress &&
+                first.nextHop == kInvalidAddress && first.ttl == 1,
+            "a hello: source and previous hop this node, no destination, TTL 1");
+    h.events.runUntil(3.1);
+    c.check(sink.count(PacketType::Hello, RouteAction::Broadcast) == 4,
+            "one hello every hello period (1 s) while the table is empty");
+
+    // A neighbour heard: the table is not empty, the hellos stop.
+    h.router.onReceive(dataFrame(1, 0, 1, 0, 7));
+    h.events.runUntil(6.1);
+    c.check(sink.count(PacketType::Hello, RouteAction::Broadcast) == 4,
+            "no hello once the table is not empty");
+
+    // The neighbour lost: the table empties and the hellos restart.
+    h.router.onLinkLost(1);
+    c.check(h.router.table().size() == 0, "the table is empty again");
+    h.events.runUntil(6.2);
+    c.check(sink.count(PacketType::Hello, RouteAction::Broadcast) == 5,
+            "the table emptied: a new run of hellos, the first within 100 ms");
+
+    // Without an output port, start() schedules no hello and draws nothing.
+    Harness quiet(0);
+    quiet.router.start();
+    quiet.events.runUntil(5.0);
+    c.check(quiet.rng.draws() == 0, "no output port: no hello, no seed, no draw");
+}
+
+void TestHelloReply(Checker& c) {
+    Harness h(0);
+    Sink sink;
+    h.router.setOutput(&sink);
+    h.router.onReceive(hello(5, kInvalidAddress, 3));
+    c.check(sink.control.empty(), "the reply waits its jitter");
+    h.events.runUntil(0.01);
+    c.check(sink.count(PacketType::Hello, RouteAction::Unicast) == 1,
+            "every node hearing a hello replies, within U[0, 10 ms)");
+    const Decision& r = sink.control.front();
+    c.check(r.nextHop == 5 && r.message->source == 0 && r.message->destination == 5 &&
+                r.message->nextHop == 5 && r.message->previousHop == 0 && r.message->ttl == 1,
+            "the reply: a unicast hello to the hello's sender");
+    c.check(h.router.knows(5), "the hello made its sender a neighbour");
+
+    h.router.onReceive(hello(5, kInvalidAddress, 3));  // the same hello again
+    h.router.onReceive(hello(6, 0, 9));                // a reply addressed here
+    h.router.onReceive(hello(7, 8, 4));                // a reply to another node, overheard
+    h.events.runUntil(1.0);
+    c.check(sink.control.size() == 1, "no reply to a copy, to a reply, or to an overheard reply");
+    c.check(h.router.knows(6) && h.router.knows(7), "replies deposit, addressed or overheard");
+}
+
+void TestSeedWalk(Checker& c) {
+    Config config;
+    config.seedPeriod = 5.0;  // within the life of the laid neighbours
+    Harness h(0, config);
+    Sink sink;
+    h.router.setOutput(&sink);
+    for (NodeAddress n : {1, 2, 3})
+        h.router.onReceive(dataFrame(n, 0, n, 0, 1));
+    h.router.start();
+    h.events.runUntil(5.0);
+    c.check(sink.count(PacketType::Seed, RouteAction::Unicast) == 1,
+            "one seed in the first period, at U[0, period)");
+    c.check(sink.count(PacketType::Hello, RouteAction::Broadcast) == 0,
+            "a table with neighbours sends no hello");
+    const Decision& s = sink.control.front();
+    c.check(s.message->type == PacketType::Seed && s.message->source == 0 &&
+                s.message->destination == kInvalidAddress && s.message->previousHop == 0 &&
+                s.message->ttl == 3 && (s.nextHop == 1 || s.nextHop == 2 || s.nextHop == 3),
+            "a seed: this node's, no destination, TTL 4 - 1, to a neighbour");
+    h.events.runUntil(10.0);
+    c.check(sink.count(PacketType::Seed, RouteAction::Unicast) == 2, "one seed per period");
+
+    // A seed received: deposited for, walked on, never back on the arrival link.
+    Harness w(0);
+    for (NodeAddress n : {1, 2})
+        w.router.onReceive(dataFrame(n, 0, n, 0, 1));
+    const Decision on = w.router.onReceive(seedFrame(9, 1, 0, 40, 2));
+    c.check(w.router.knows(9), "a seed advertises its source");
+    c.check(on.action == RouteAction::Unicast && on.nextHop == 2 && on.message->ttl == 1 &&
+                on.message->source == 9 && on.message->previousHop == 0,
+            "walked on to the one neighbour but the arrival link, TTL - 1");
+    c.check(w.router.onReceive(seedFrame(9, 2, 0, 40, 1)).action == RouteAction::Drop,
+            "a seed this node forwarded is dropped (the duplicate list)");
+    c.check(w.router.onReceive(seedFrame(8, 1, 0, 41, 0)).action == RouteAction::None,
+            "a spent seed (TTL 0) is consumed");
+    c.check(w.router.knows(8), "a spent seed still deposits");
+    Harness lone(0);
+    lone.router.onReceive(dataFrame(1, 0, 1, 0, 1));
+    c.check(lone.router.onReceive(seedFrame(9, 1, 0, 42, 3)).action == RouteAction::Drop,
+            "no neighbour but the arrival link: dropped");
+
+    // No neighbour at the seed's time: none sent, no ID, no walk.
+    Harness empty(0, config);
+    Sink none;
+    empty.router.setOutput(&none);
+    empty.router.start();
+    empty.events.runUntil(5.0);
+    c.check(none.count(PacketType::Seed, RouteAction::Unicast) == 0, "no neighbour: no seed");
+}
+
+void TestHelloSeedGrid(Checker& c) {
+    // A 4 x 4 grid, no data: hellos introduce the neighbours, seeds the rest.
+    constexpr int kSide = 4;
+    Network net(7);
+    for (int r = 0; r < kSide; ++r) {
+        for (int col = 0; col < kSide; ++col) {
+            const int n = kSide * r + col;
+            if (col + 1 < kSide) net.addLink(n, n + 1);
+            if (r + 1 < kSide) net.addLink(n, n + kSide);
+        }
+    }
+    net.start();
+    std::map<NodeAddress, std::set<NodeAddress>> known;
+    for (double t = 0.5; t <= 90.0; t += 0.5) {
+        net.events().runUntil(t);
+        for (const auto& [a, router] : net.routers())
+            for (NodeAddress d : router->table().destinations())
+                known[a].insert(d);
+    }
+    bool neighbours = true;
+    bool further = true;
+    for (const auto& [a, router] : net.routers()) {
+        for (NodeAddress n : net.links(a))
+            neighbours = neighbours && known[a].count(n) != 0;
+        const bool beyond = std::any_of(known[a].begin(), known[a].end(),
+                                        [&](NodeAddress d) { return net.links(a).count(d) == 0; });
+        further = further && beyond;
+    }
+    c.check(neighbours, "every node learns each of its neighbours");
+    c.check(further, "every node learns a node beyond its neighbours (seeds)");
+    c.check(net.controlSent() > 0, "hellos and seeds went on the air");
+}
+
+void TestControlFuzz(Checker& c) {
+    // Decoded control headers of every type, with random fields, into a
+    // router with an output port: nothing breaks a bound (org rule 7), and
+    // every send it makes is one hop to a neighbour, or a hello broadcast.
+    SeededRng fuzz(201);
+    Config config;
+    Harness h(0, config, 3);
+    Sink sink;
+    h.router.setOutput(&sink);
+    h.router.start();
+    bool sane = true;
+    for (int i = 0; i < 20000; ++i) {
+        PacketHeader p;
+        p.type = static_cast<PacketType>(1 + fuzz.uniformInt(5));
+        p.source = fuzz.uniformInt(12) - 1;
+        p.destination = fuzz.uniformInt(12) - 1;
+        p.previousHop = fuzz.uniformInt(12) - 1;
+        p.nextHop = fuzz.uniformInt(3) == 0 ? kInvalidAddress : fuzz.uniformInt(3) - 1;
+        p.messageId = static_cast<std::uint32_t>(fuzz.uniformInt(64));
+        p.ttl = static_cast<std::uint8_t>(fuzz.uniformInt(6));
+        std::vector<std::uint8_t> bytes;
+        encodePacket(p, bytes);
+        const auto decoded = decodePacket(bytes);
+        if (!decoded) continue;
+        const Decision d = h.router.onReceive(*decoded);
+        if (d.action == RouteAction::Unicast)
+            sane = sane && d.message && h.router.neighbors().count(d.nextHop) != 0;
+        h.events.runUntil(h.events.now() + 0.01);
+    }
+    for (const Decision& d : sink.control) {
+        if (d.action == RouteAction::Broadcast)
+            sane = sane && d.message && d.message->type == PacketType::Hello;
+        else
+            sane = sane && d.action == RouteAction::Unicast && d.message;
+    }
+    c.check(sane, "every send is one hop: a neighbour, or a hello broadcast");
+    c.check(h.router.forwarded().size() <= config.duplicateListSize, "duplicate list bounded");
+    c.check(h.router.table().size() <= config.tableCapacity, "table bounded");
+    c.check(h.router.held() <= config.heldCapacity, "held data bounded");
+}
+
+}  // namespace termite::core::test

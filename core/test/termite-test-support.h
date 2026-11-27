@@ -172,7 +172,8 @@ public:
             if (d.action == RouteAction::Drop) ++dropped_;
             if (d.action == RouteAction::Queue) ++queued_;
         }
-        if (d.action != RouteAction::Unicast || !h) return;
+        // A hello broadcast and a unicast both reach every neighbour.
+        if ((d.action != RouteAction::Unicast && d.action != RouteAction::Broadcast) || !h) return;
         std::vector<std::uint8_t> bytes;
         encodePacket(*h, bytes);
         for (NodeAddress to : links_[from]) {
@@ -183,6 +184,16 @@ public:
         }
     }
     void send(NodeAddress from, NodeAddress to) { carry(from, node(from).originate(to)); }
+    /// Router::start() on every node, in address order: decay, and the
+    /// hellos and seeds (#201).
+    void start() {
+        for (auto& [address, router] : routers_)
+            router->start();
+    }
+    /// Every node's router, by address.
+    const std::map<NodeAddress, std::unique_ptr<Router>>& routers() const { return routers_; }
+    /// The node's neighbours on the topology.
+    const std::set<NodeAddress>& links(NodeAddress a) { return links_[a]; }
 
     EventQueue& events() { return events_; }
     const std::vector<std::string>& trace() const { return trace_; }

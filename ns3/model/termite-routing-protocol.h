@@ -30,16 +30,18 @@
 //    packet leaves with the header the core gives it for that hop, or is
 //    dropped through its error callback; at the rreq timeout
 //    (IRouterOutput::discard) the base drops them (DiscardDeferred).
-//  - control packets (RREQ, RREP; #200): the core's header alone, as the UDP
-//    payload of swarm-core's control sockets on kTermitePort. Every one goes
-//    to a one-hop neighbour (UnicastControl through Execute, IP TTL 1) and is
-//    sent on hop by hop by the core at each node, so none needs relaying at
-//    the IP layer (#156). RecvControl hands a received one to onReceive.
+//  - control packets (RREQ, RREP, #200; hello, seed, #201): the core's header
+//    alone, as the UDP payload of swarm-core's control sockets on
+//    kTermitePort. A hello is a one-hop broadcast (BroadcastControl); every
+//    other one goes to a one-hop neighbour (UnicastControl), both through
+//    Execute at IP TTL 1, and is sent on hop by hop by the core at each node,
+//    so none needs relaying at the IP layer (#156). RecvControl hands a
+//    received one to onReceive.
 //  - promiscuous reception ([R05] §4.2.2): every 802.11 frame addressed to
 //    another node is read too, and a valid header goes to onReceive, which
 //    deposits and returns None.
 //  - a link failure (swarm-core's WifiLinkMonitor): core::Router::onLinkLost.
-//  - decay: core::Router::start(), on the Timers() port.
+//  - decay, hellos and seeds: core::Router::start(), on the Timers() port.
 #ifndef TERMITE_ROUTING_PROTOCOL_H
 #define TERMITE_ROUTING_PROTOCOL_H
 
@@ -66,7 +68,7 @@ namespace core = ::termite::core;
 class RoutingProtocol : public SwarmRoutingBase {
 public:
     /// UDP port of Termite's control packets (AntHocNet's `termite` arm: 5542):
-    /// RREQ and RREP (#200); hello and seed (#201) will use it too.
+    /// RREQ and RREP (#200), hello and seed (#201).
     static constexpr uint16_t kTermitePort = 5542;
 
     static TypeId GetTypeId();

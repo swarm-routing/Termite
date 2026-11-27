@@ -136,6 +136,7 @@ if(TERMITE_CORE_TESTS)
     test/run-core-tests.cc
     test/test-packet-codec.cc
     test/test-discovery.cc
+    test/test-hello-seed.cc
     test/test-network.cc
     test/test-observer.cc
     test/test-router.cc

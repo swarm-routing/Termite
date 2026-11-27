@@ -13,8 +13,8 @@
 // neighbour) as [R05] §4.2.1's rows and columns; the next hop is drawn with
 // swarm-core's rouletteSelect.
 //
-// Not in this slice: route requests and replies, hello, seed (decoded and
-// depositing, not yet acted on), resending a packet whose next hop failed.
+// Route discovery (#200), hello and seed (#201) go through IRouterOutput. Not
+// yet here: resending a packet whose next hop failed (#202).
 #ifndef TERMITE_CORE_ROUTER_H
 #define TERMITE_CORE_ROUTER_H
 
@@ -114,7 +114,8 @@ inline constexpr std::uint32_t kReplyIdBit = 0x80000000U;
 class IRouterOutput {
 public:
     virtual ~IRouterOutput() = default;
-    /// A control packet this node originates (a RREQ): Unicast, header set.
+    /// A control packet this node originates, header set: a RREQ, a seed or
+    /// a hello reply (Unicast), or a hello (Broadcast, #201).
     virtual void sendControl(const Decision& decision) = 0;
     /// `destination` became known: one decision per held packet, in the order
     /// they were held (Unicast, or Drop when one cannot be sent). Each carries
@@ -147,7 +148,9 @@ public:
     /// outlive the router.
     void setOutput(IRouterOutput* output) { output_ = output; }
 
-    /// Starts the periodic decay (eq. 4.2): one tick every decay period.
+    /// Starts the periodic decay (eq. 4.2): one tick every decay period. With
+    /// an output port set (setOutput before start), also the hellos of an
+    /// empty table and the seed timer (#201).
     void start();
 
     /// The local transport sends a data packet to `destination`. Unicast with
@@ -161,7 +164,9 @@ public:
     /// frames deposit and return None. Addressed data is delivered, forwarded,
     /// held (Queue) or dropped. An addressed RREQ returns the RREQ sent on or
     /// the RREP that answers it; an addressed RREP returns the RREP sent on,
-    /// or None at the requester. Hello and seed return None.
+    /// or None at the requester. An addressed seed returns the seed walked
+    /// on (None once its TTL is spent). A hello returns None; a broadcast
+    /// one schedules this node's reply (#201).
     Decision onReceive(const PacketHeader& header);
 
     /// A neighbour was lost by communications failure: its row goes at once
@@ -215,7 +220,18 @@ private:
     /// so it never carries kReplyIdBit and never collides with a RREP's ID.
     std::uint32_t nextMessageId();
     /// onControlSent for a RREQ or RREP this node sends (docs/observer.md).
-    void reportControlSent(PacketType type);
+    void reportControlSent(PacketType type, bool broadcast = false);
+    /// Starts a run of hellos unless one is running (#201): the first after
+    /// U[0, helloPhase), then one every hello period while the table is empty.
+    void startHello();
+    void helloTick();
+    /// The unicast hello that answers `to`'s broadcast hello (#201).
+    void replyHello(NodeAddress to);
+    /// The seed of this period (#201), and the timer of the next.
+    void seed();
+    void scheduleSeed(swarm::core::Time delay);
+    /// startHello() when the table has emptied and an output port is set.
+    void helloIfEmpty();
     Decision receive(const PacketHeader& header);
     /// Reports a data decision (docs/observer.md) and returns it.
     Decision observed(const PacketHeader& header, Decision d);
@@ -227,7 +243,8 @@ private:
     /// onStateSize when the entry count differs from the last report.
     void reportState();
     /// Eq. 4.1 once per packet per node: P(previousHop, source) += γc.
-    void depositOnce(const PacketHeader& header);
+    /// True when this packet was new here (the deposited-ID record).
+    bool depositOnce(const PacketHeader& header);
     bool addNeighbor(NodeAddress neighbor);
     bool addColumn(NodeAddress destination);
     void scheduleDecay();
@@ -248,6 +265,8 @@ private:
     std::map<NodeAddress, Request> pending_;  // ordered: releases run in address order
     std::size_t heldCount_ = 0;
     std::uint64_t nextGeneration_ = 0;
+    bool started_ = false;       // start() ran
+    bool helloRunning_ = false;  // a run of hellos is scheduled (#201)
     /// Timer callbacks capture a weak_ptr to it; destroyed with the router,
     /// so a pending timer finds it expired and returns (declared last:
     /// released first).

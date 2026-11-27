@@ -135,7 +135,8 @@ void RoutingProtocol::StartDiscovery(Ipv4Address /*dst*/) {
 }
 
 void RoutingProtocol::RecvControl(Ptr<Packet> p, Ipv4Address from, Ipv4Address /*receiver*/) {
-    if (!m_router || p->GetSize() < core::kPacketWireSize) return;
+    // A control packet is the header alone: kPacketWireSize bytes, no more.
+    if (!m_router || p->GetSize() != core::kPacketWireSize) return;
     TermiteHeader th;
     p->RemoveHeader(th);
     // A control packet is the header alone; data never comes this way.
@@ -147,9 +148,11 @@ void RoutingProtocol::RecvControl(Ptr<Packet> p, Ipv4Address from, Ipv4Address /
 }
 
 void RoutingProtocol::SendControl(const Decision& d) {
-    // A RREQ walked on or a RREP: Unicast to a one-hop neighbour (#156);
+    // A RREQ, RREP, seed or hello reply: Unicast to a one-hop neighbour; a
+    // hello: Broadcast on every interface (#201). Both at IPv4 TTL 1 (#156).
     // None and Drop send nothing.
-    if (d.action == RouteAction::Unicast) Execute(d, EncodeControl);
+    if (d.action == RouteAction::Unicast || d.action == RouteAction::Broadcast)
+        Execute(d, EncodeControl);
 }
 
 void RoutingProtocol::Release(core::NodeAddress destination,
