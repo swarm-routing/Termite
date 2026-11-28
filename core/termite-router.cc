@@ -530,6 +530,29 @@ void Router::onLinkLost(NodeAddress neighbor) {
     helloIfEmpty();
 }
 
+Decision Router::onUndelivered(const PacketHeader& sent, NodeAddress arrival) {
+    // Fidelity "ch. 4: a packet whose next hop has gone may be resent"
+    // ([R05] §4.3.4, p. 79). Only data this node sent: anything else has
+    // nothing to resend.
+    if (sent.type != PacketType::Data || sent.previousHop != self_ ||
+        sent.nextHop == kInvalidAddress)
+        return Decision::drop();
+    // §4.2.3: the neighbour that cannot be reached loses its row at once.
+    onLinkLost(sent.nextHop);
+    // Fidelity "ch. 4: TTL on a resend" (repo choice, #202): the failed hop
+    // carried nothing, so the resend leaves with the TTL the failed send had.
+    PacketHeader again = sent;
+    if (again.ttl < 255) again.ttl = static_cast<std::uint8_t>(again.ttl + 1);
+    // Fidelity "ch. 4: resend bound" (repo choice, #202): no counter; each
+    // failure removes a row, so a node resends a packet at most once per
+    // neighbour before the dead end drops it. A resend is not held.
+    if (!knows(again.destination)) return observed(again, Decision::drop());
+    // The key is already recorded as forwarded to the failed neighbour;
+    // forward() records the new next hop on it, so this resend is not a
+    // duplicate of its own first send.
+    return observed(again, forward(again, arrival));
+}
+
 bool Router::setCell(NodeAddress dest, NodeAddress neighbor, double value) {
     const bool added = !table_.contains(dest, neighbor);
     if (!table_.set(dest, neighbor, value)) return false;

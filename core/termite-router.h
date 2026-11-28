@@ -13,8 +13,8 @@
 // neighbour) as [R05] §4.2.1's rows and columns; the next hop is drawn with
 // swarm-core's rouletteSelect.
 //
-// Route discovery (#200), hello and seed (#201) go through IRouterOutput. Not
-// yet here: resending a packet whose next hop failed (#202).
+// Route discovery (#200), hello and seed (#201) go through IRouterOutput; a
+// data packet whose next hop failed is resent through onUndelivered (#202).
 #ifndef TERMITE_CORE_ROUTER_H
 #define TERMITE_CORE_ROUTER_H
 
@@ -172,6 +172,16 @@ public:
     /// A neighbour was lost by communications failure: its row goes at once
     /// ([R05] §4.2.3, p. 73).
     void onLinkLost(NodeAddress neighbor);
+
+    /// A data packet this node sent could not be delivered to its next hop
+    /// (fidelity "ch. 4: a packet whose next hop has gone may be resent",
+    /// [R05] §4.3.4, #202). `sent` is the header it left with (nextHop the
+    /// failed neighbour), `arrival` the link it came in on (kInvalidAddress
+    /// at its source). The failed neighbour's row goes (as onLinkLost), then
+    /// eq. 4.3 picks another neighbour, never the arrival link, with the TTL
+    /// the failed send had. Unicast with the header to send, or Drop (a dead
+    /// end, or the destination no longer known: a resend is not held).
+    Decision onUndelivered(const PacketHeader& sent, NodeAddress arrival);
 
     /// One decay period: eq. 4.2 on every cell, then the removals of §4.2.3.
     /// start() calls it on the timer; public for the adapter and the tests.

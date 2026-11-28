@@ -1011,6 +1011,47 @@ private:
     }
 };
 
+/// A real link break (#202, and #99's gap), on the diamond 0 - {1, 2} - 3
+/// with data both ways. Node 2 starts out of range, so every packet goes
+/// through 1; 2 joins at 3 s and sends one packet to each end at 3.5 s (it
+/// overhears the flows at once, so its table is not empty and it sends no
+/// hello: the ends would not hear of it otherwise); 1 leaves at 4 s. A
+/// packet the MAC could not deliver to 1 is resent through 2 ([R05] §4.3.4),
+/// so none is lost to the break.
+class LinkBreakTestCase : public TestCase {
+public:
+    LinkBreakTestCase()
+        : TestCase("adapter: a packet whose next hop has gone is resent on another neighbour") {}
+
+private:
+    void DoRun() override {
+        Net n({{0, 0, 0}, {150, 100, 0}, {150, -5000, 0}, {300, 0, 0}}, 1);
+        n.Send(1.0, 0.1, 40, 0, n.Addr(3));
+        n.Send(1.05, 0.1, 40, 3, n.Addr(0));
+        n.Move(3.0, 2, {150, -100, 0});
+        n.Send(3.5, 0.1, 1, 2, n.Addr(0));
+        n.Send(3.6, 0.1, 1, 2, n.Addr(3));
+        n.Move(4.0, 1, {150, 5000, 0});
+        bool lost = false;
+        Simulator::Schedule(Seconds(5.5), [&] {
+            lost = n.Proto(0)->Pheromone(n.Addr(3), n.Addr(1)) == 0.0 ||
+                   n.Proto(3)->Pheromone(n.Addr(0), n.Addr(1)) == 0.0;
+        });
+        n.Run(6.0);
+        uint32_t resent = 0;
+        for (const auto& line : n.trace) {
+            if (line.find(" n0 ") == std::string::npos && line.find(" n3 ") == std::string::npos)
+                continue;
+            if (line.find("next=10.1.1.3") != std::string::npos) ++resent;
+        }
+        NS_TEST_EXPECT_MSG_EQ(lost, true, "an end that tried node 1 lost its row");
+        NS_TEST_EXPECT_MSG_GT(resent, 0u, "the ends sent through node 2");
+        // 40 from the other end and 1 from node 2, each.
+        NS_TEST_EXPECT_MSG_EQ(n.received[3], 41u, "every packet to 3 delivered");
+        NS_TEST_EXPECT_MSG_EQ(n.received[0], 41u, "every packet to 0 delivered");
+    }
+};
+
 /// The Termite header's bytes 2-3 are the low bytes of the source address: for
 /// 10.1.166.21 they read 0x15A6, the control port, if taken for a UDP header.
 /// When the header rode in front of the UDP header, such a source's data had
@@ -1171,6 +1212,7 @@ public:
         AddTestCase(new HelloSeedGridTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HelloRestartTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ControlFuzzTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new LinkBreakTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ControlLookalikeTestCase, TestCase::Duration::QUICK);
         AddTestCase(new OverhearTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ObserverTestCase, TestCase::Duration::QUICK);

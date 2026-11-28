@@ -206,6 +206,26 @@ void RoutingProtocol::OnLinkFailure(Ipv4Address neighbor) {
     if (m_router) m_router->onLinkLost(ToNodeAddress(neighbor));
 }
 
+void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& header,
+                                        Ipv4Address /*failedNext*/, Ipv4Address prev) {
+    // Fidelity "ch. 4: a packet whose next hop has gone may be resent"
+    // ([R05] §4.3.4; #202). OnLinkFailure has removed the row already; the
+    // core's header on the packet names the next hop it left for.
+    if (!m_router) return;
+    const uint8_t protocol = header.GetProtocol();
+    const auto sent = ReadPacketHeader(p, protocol);
+    if (!sent) return;
+    const Decision d = m_router->onUndelivered(*sent, ToNodeAddress(prev));
+    const Ipv4Address next =
+        d.action == RouteAction::Unicast ? ToIpv4Address(d.nextHop) : Ipv4Address();
+    m_dataTrace(ToIpv4Address(sent->source), sent->messageId, static_cast<uint8_t>(d.action), next);
+    if (d.action != RouteAction::Unicast || !d.message) return;  // lost, as before #202
+    Ptr<Packet> q = AddPacketHeader(StripPacketHeader(p, protocol), protocol, *d.message);
+    Ipv4Header out = header;
+    out.SetPayloadSize(q->GetSize());
+    ResendData(q, out, next);
+}
+
 bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
                                  Ptr<const NetDevice> idev, const UnicastForwardCallback& ucb,
                                  const MulticastForwardCallback& mcb,
