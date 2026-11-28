@@ -67,6 +67,24 @@ void TestHelloWhileEmpty(Checker& c) {
     c.check(sink.count(PacketType::Hello, RouteAction::Broadcast) == 5,
             "the table emptied: a new run of hellos, the first within 100 ms");
 
+    // The table fills and empties again within one hello period (CodeRabbit
+    // on #250): the new run starts with its own phase, not at the old run's
+    // next tick, and the old run's tick does not start a second chain.
+    Harness quick(0);
+    Sink sent;
+    quick.router.setOutput(&sent);
+    quick.router.start();
+    quick.events.runUntil(0.2);  // the first hello is out; its next tick is due before 1.1 s
+    quick.router.onReceive(dataFrame(1, 0, 1, 0, 7));
+    quick.events.runUntil(0.3);
+    quick.router.onLinkLost(1);
+    quick.events.runUntil(0.4);
+    c.check(sent.count(PacketType::Hello, RouteAction::Broadcast) == 2,
+            "emptied at 0.3 s: a hello within 100 ms, not at the old run's next tick");
+    quick.events.runUntil(3.45);  // 0.3 s + U[0, 100 ms) + 0, 1, 2 and 3 s
+    c.check(sent.count(PacketType::Hello, RouteAction::Broadcast) == 5,
+            "then one per hello period, from one chain only");
+
     // Without an output port, start() schedules no hello and draws nothing.
     Harness quiet(0);
     quiet.router.start();

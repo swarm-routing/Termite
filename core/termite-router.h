@@ -224,7 +224,10 @@ private:
     /// Starts a run of hellos unless one is running (#201): the first after
     /// U[0, helloPhase), then one every hello period while the table is empty.
     void startHello();
-    void helloTick();
+    /// One tick of run `run`; a tick of a stopped run does nothing.
+    void helloTick(std::uint64_t run);
+    /// Ends the current run of hellos, if any: its pending tick is ignored.
+    void stopHello();
     /// The unicast hello that answers `to`'s broadcast hello (#201).
     void replyHello(NodeAddress to);
     /// The seed of this period (#201), and the timer of the next.
@@ -265,8 +268,9 @@ private:
     std::map<NodeAddress, Request> pending_;  // ordered: releases run in address order
     std::size_t heldCount_ = 0;
     std::uint64_t nextGeneration_ = 0;
-    bool started_ = false;       // start() ran
-    bool helloRunning_ = false;  // a run of hellos is scheduled (#201)
+    bool started_ = false;        // start() ran
+    bool helloRunning_ = false;   // a run of hellos is scheduled (#201)
+    std::uint64_t helloRun_ = 0;  // the current run's number; ticks of others do nothing
     /// Timer callbacks capture a weak_ptr to it; destroyed with the router,
     /// so a pending timer finds it expired and returns (declared last:
     /// released first).

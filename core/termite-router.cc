@@ -69,18 +69,28 @@ void Router::startHello() {
     // phase" (repo choice, #201): the first of a run after U[0, helloPhase).
     if (helloRunning_ || !(config_.helloPeriod > 0.0)) return;
     helloRunning_ = true;
+    const std::uint64_t run = ++helloRun_;
     timers_.schedule(rng_.uniform() * config_.helloPhase,
-                     [this, alive = std::weak_ptr<char>(alive_)] {
+                     [this, alive = std::weak_ptr<char>(alive_), run] {
                          if (alive.expired()) return;  // the router is gone
-                         helloTick();
+                         helloTick(run);
                      });
 }
 
-void Router::helloTick() {
+void Router::stopHello() {
+    // A pending tick of the stopped run finds another run number and does
+    // nothing, so a restart never leaves two chains (CodeRabbit on #250).
+    if (!helloRunning_) return;
+    helloRunning_ = false;
+    ++helloRun_;
+}
+
+void Router::helloTick(std::uint64_t run) {
+    if (run != helloRun_) return;  // a run that stopped
     // Fidelity "ch. 4: hello": the run stops once the table is not empty,
     // whatever made it so; it restarts when the table empties (helloIfEmpty).
     if (!table_.empty()) {
-        helloRunning_ = false;
+        stopHello();
         return;
     }
     // A link broadcast with no destination (reading, #201): source and
@@ -93,9 +103,9 @@ void Router::helloTick() {
     hello.ttl = 1;
     reportControlSent(PacketType::Hello, true);
     if (output_) output_->sendControl(Decision::broadcast(hello));
-    timers_.schedule(config_.helloPeriod, [this, alive = std::weak_ptr<char>(alive_)] {
+    timers_.schedule(config_.helloPeriod, [this, alive = std::weak_ptr<char>(alive_), run] {
         if (alive.expired()) return;
-        helloTick();
+        helloTick(run);
     });
 }
 
@@ -187,6 +197,9 @@ Decision Router::onReceive(const PacketHeader& header) {
         observer_->onControlReceived(static_cast<std::uint8_t>(header.type), kPacketWireSize);
     Decision d = receive(header);
     reportState();
+    // Fidelity "ch. 4: hello": a packet heard filled the table, so the run of
+    // hellos stops now, and a later emptying starts a fresh one.
+    if (!table_.empty()) stopHello();
     if (header.type == PacketType::Data) return observed(header, d);
     // A RREQ walked on, a RREP that answers one, or a RREP routed on.
     if (d.action == RouteAction::Unicast && d.message) reportControlSent(d.message->type);
