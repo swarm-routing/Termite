@@ -13,13 +13,13 @@
 // way. The core takes no link-state, link-quality or energy port; of
 // ContractProviders it takes only the observer.
 //
-// A fresh network puts nothing on the air yet: a router learns a neighbour
-// only from a frame it hears, and hello, which would introduce them, is the
-// next slice (#201; AGENTS.md status). Until then the scene stands in for it:
-// at time 0 every node is handed one Hello frame from each neighbour (source
-// the neighbour, an ID no node originates), as a hello beacon would be heard.
-// The router deposits for it like any frame ([R05] §4.2.2) and so learns the
-// neighbour; nothing else is seeded: every route is still found by a route
+// Neighbours: at time 0 every node is handed one unicast Hello frame from each
+// neighbour (source the neighbour, an ID no node originates), a hello reply as
+// it would be heard. The router deposits for it like any frame ([R05] §4.2.2)
+// and so learns the neighbour before its own first hello (U[0, 100 ms) after
+// start, #201) is due: its table is not empty, so it sends none, and the
+// scene's message IDs stay as below. Seeds (#201) run on their own timer and
+// go on the air like any unicast. Every route is still found by a route
 // request. The checks are swarm-core's, unchanged.
 //
 // The scene: a 3 x 3 grid (nodes 0..8 row by row; the suite's probe needs
@@ -121,9 +121,11 @@ private:
             ports_.schedule(kInterval, [this] { sendAll(); });
     }
 
-    /// A Unicast goes on the air; every other action stays at the node.
+    /// A Unicast or a Broadcast (a hello) goes on the air; every other action
+    /// stays at the node.
     void carry(const Decision& d) {
-        if (d.action == RouteAction::Unicast && d.message) ports_.broadcast(encode(*d.message));
+        if ((d.action == RouteAction::Unicast || d.action == RouteAction::Broadcast) && d.message)
+            ports_.broadcast(encode(*d.message));
     }
 
     tb::NodePorts<Frame>& ports_;

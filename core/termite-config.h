@@ -58,6 +58,22 @@ struct Config {
     std::uint8_t rreqTtl = 32;
     /// Fidelity "ch. 4: RREP TTL": [R05] Table 4.1, p. 84 (hops).
     std::uint8_t rrepTtl = 32;
+    /// Fidelity "ch. 4: hello period": [R05] Table 4.1, p. 84 (seconds). A
+    /// node with an empty table sends a hello this often until it is not.
+    Time helloPeriod = 1.0;
+    /// Fidelity "ch. 4: first hello phase": repo choice (#201), as the arm.
+    /// The first hello of a run of hellos leaves U[0, this) seconds after
+    /// start() or after the table empties.
+    Time helloPhase = 0.1;
+    /// Fidelity "ch. 4: hello reply delay or jitter": repo choice (#201), as
+    /// the arm. A reply leaves U[0, this) seconds after the hello is heard.
+    Time helloReplyJitter = 0.01;
+    /// Fidelity "ch. 4: seed period": [R05] Table 4.1, p. 84 (seconds). One
+    /// seed per period ("seeds per period", repo choice, #201), the first
+    /// U[0, period) after start() ("seed start phase", repo choice, #201).
+    Time seedPeriod = 30.0;
+    /// Fidelity "ch. 4: seed TTL": [R05] Table 4.1, p. 84 (hops).
+    std::uint8_t seedTtl = 4;
     /// Fidelity "ch. 4: pending-packet buffer capacity": repo choice (#200),
     /// the arm's shared queue size; org rule 7. Held data, all destinations.
     std::size_t heldCapacity = 64;

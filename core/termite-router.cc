@@ -54,7 +54,107 @@ Router::Router(NodeAddress self, const Config& config, swarm::core::IRng& rng,
       retainPerPeriod_(std::exp(-config.decayRate)) {}
 
 void Router::start() {
+    started_ = true;
     scheduleDecay();
+    // Without an output port nothing could carry a hello or a seed: no
+    // timer, no draw.
+    if (!output_) return;
+    startHello();
+    // Fidelity "ch. 4: seed start phase" (repo choice, #201): U[0, period).
+    if (config_.seedPeriod > 0.0) scheduleSeed(rng_.uniform() * config_.seedPeriod);
+}
+
+void Router::startHello() {
+    // Fidelity "ch. 4: hello": hellos while the table is empty; "first hello
+    // phase" (repo choice, #201): the first of a run after U[0, helloPhase).
+    if (helloRunning_ || !(config_.helloPeriod > 0.0)) return;
+    helloRunning_ = true;
+    const std::uint64_t run = ++helloRun_;
+    timers_.schedule(rng_.uniform() * config_.helloPhase,
+                     [this, alive = std::weak_ptr<char>(alive_), run] {
+                         if (alive.expired()) return;  // the router is gone
+                         helloTick(run);
+                     });
+}
+
+void Router::stopHello() {
+    // A pending tick of the stopped run finds another run number and does
+    // nothing, so a restart never leaves two chains (CodeRabbit on #250).
+    if (!helloRunning_) return;
+    helloRunning_ = false;
+    ++helloRun_;
+}
+
+void Router::helloTick(std::uint64_t run) {
+    if (run != helloRun_) return;  // a run that stopped
+    // Fidelity "ch. 4: hello": the run stops once the table is not empty,
+    // whatever made it so; it restarts when the table empties (helloIfEmpty).
+    if (!table_.empty()) {
+        stopHello();
+        return;
+    }
+    // A link broadcast with no destination (reading, #201): source and
+    // previous hop this node, TTL 1.
+    PacketHeader hello;
+    hello.type = PacketType::Hello;
+    hello.source = self_;
+    hello.previousHop = self_;
+    hello.messageId = nextMessageId();
+    hello.ttl = 1;
+    reportControlSent(PacketType::Hello, true);
+    if (output_) output_->sendControl(Decision::broadcast(hello));
+    timers_.schedule(config_.helloPeriod, [this, alive = std::weak_ptr<char>(alive_), run] {
+        if (alive.expired()) return;
+        helloTick(run);
+    });
+}
+
+void Router::helloIfEmpty() {
+    if (started_ && output_ && table_.empty()) startHello();
+}
+
+void Router::replyHello(NodeAddress to) {
+    // Fidelity "ch. 4: hello" and "hello reply delay or jitter" (repo
+    // choice, #201): a unicast hello back to the sender, U[0, jitter) later.
+    timers_.schedule(rng_.uniform() * config_.helloReplyJitter,
+                     [this, alive = std::weak_ptr<char>(alive_), to] {
+                         if (alive.expired() || !output_) return;
+                         PacketHeader reply;
+                         reply.type = PacketType::Hello;
+                         reply.source = self_;
+                         reply.destination = to;
+                         reply.previousHop = self_;
+                         reply.nextHop = to;
+                         reply.messageId = nextMessageId();
+                         reply.ttl = 1;
+                         reportControlSent(PacketType::Hello);
+                         output_->sendControl(Decision::unicast(to, reply));
+                     });
+}
+
+void Router::scheduleSeed(swarm::core::Time delay) {
+    timers_.schedule(delay, [this, alive = std::weak_ptr<char>(alive_)] {
+        if (alive.expired()) return;
+        seed();
+        scheduleSeed(config_.seedPeriod);
+    });
+}
+
+void Router::seed() {
+    // Fidelity "ch. 4: seed": one random walk per seed period ("seeds per
+    // period", repo choice, #201) advertising this node, TTL 4 (Table 4.1).
+    // With no neighbour none can leave: no ID, no draw.
+    if (neighbors_.empty() || !output_) return;
+    PacketHeader s;
+    s.type = PacketType::Seed;
+    s.source = self_;
+    s.previousHop = self_;
+    s.messageId = nextMessageId();
+    s.ttl = config_.seedTtl;
+    const Decision d = walk(s, kInvalidAddress);
+    if (d.action != RouteAction::Unicast) return;
+    reportControlSent(PacketType::Seed);
+    output_->sendControl(d);
 }
 
 void Router::scheduleDecay() {
@@ -97,6 +197,9 @@ Decision Router::onReceive(const PacketHeader& header) {
         observer_->onControlReceived(static_cast<std::uint8_t>(header.type), kPacketWireSize);
     Decision d = receive(header);
     reportState();
+    // Fidelity "ch. 4: hello": a packet heard filled the table, so the run of
+    // hellos stops now, and a later emptying starts a fresh one.
+    if (!table_.empty()) stopHello();
     if (header.type == PacketType::Data) return observed(header, d);
     // A RREQ walked on, a RREP that answers one, or a RREP routed on.
     if (d.action == RouteAction::Unicast && d.message) reportControlSent(d.message->type);
@@ -111,10 +214,13 @@ Decision Router::observed(const PacketHeader& header, Decision d) {
 
 Decision Router::receive(const PacketHeader& header) {
     const NodeAddress from = header.previousHop;
-    // A frame naming no previous hop, source or destination describes no
-    // real node: it deposits nothing and goes nowhere.
+    // A frame naming no previous hop or source, or a data, RREQ or RREP
+    // naming no destination, describes no real node: it deposits nothing and
+    // goes nowhere. A hello or a seed has no destination (reading, #201).
+    const bool needsDestination =
+        header.type != PacketType::Hello && header.type != PacketType::Seed;
     if (from == self_ || from == kInvalidAddress || header.source == kInvalidAddress ||
-        header.destination == kInvalidAddress)
+        (needsDestination && header.destination == kInvalidAddress))
         return Decision::drop();
     const bool addressed = header.nextHop == self_;
     const Key key = keyOf(header);
@@ -139,10 +245,16 @@ Decision Router::receive(const PacketHeader& header) {
 
     // Fidelity "ch. 4: pheromone on every packet" and "promiscuous reception":
     // every packet type deposits, at every node that hears it, once.
-    depositOnce(header);
+    const bool fresh = depositOnce(header);
     // Fidelity "ch. 4: unknown destination": a pending destination this
     // packet made known releases its held data, received or overheard.
     releaseKnown();
+    if (header.type == PacketType::Hello) {
+        // Fidelity "ch. 4: hello": every node hearing a broadcast hello
+        // replies, once per hello; a reply (unicast) is never answered.
+        if (header.nextHop == kInvalidAddress && fresh && output_) replyHello(header.source);
+        return Decision::none();
+    }
     if (!addressed) return Decision::none();
     switch (header.type) {
     case PacketType::Data:
@@ -155,8 +267,12 @@ Decision Router::receive(const PacketHeader& header) {
         // deposit made the destination known), routed on elsewhere.
         if (header.destination == self_) return Decision::none();
         return forward(header, from);
+    case PacketType::Seed:
+        // Fidelity "ch. 4: seed": walked on as a RREQ is, until its TTL is
+        // spent; its deposit above is the advertisement.
+        if (header.ttl == 0) return Decision::none();
+        return walk(header, from);
     default:
-        // Hello and seed are the next slice (#201).
         return Decision::none();
     }
 }
@@ -261,8 +377,13 @@ void Router::releaseKnown() {
         pending_.erase(it);
         heldCount_ -= held.size();
         std::vector<Decision> decisions;
-        for (const auto& [header, arrival] : held)
-            decisions.push_back(observed(header, forward(header, arrival)));
+        for (const auto& [header, arrival] : held) {
+            Decision d = forward(header, arrival);
+            // A dropped one keeps the held header, so the adapter can tell
+            // which held copy each decision is for (CodeRabbit on #248).
+            if (!d.message) d.message = header;
+            decisions.push_back(observed(header, d));
+        }
         if (output_) output_->release(destination, decisions);
     }
 }
@@ -278,9 +399,9 @@ void Router::onRequestTimeout(NodeAddress destination, std::uint64_t generation)
     if (output_) output_->discard(destination, count);
 }
 
-void Router::reportControlSent(PacketType type) {
+void Router::reportControlSent(PacketType type, bool broadcast) {
     if (observer_)
-        observer_->onControlSent(static_cast<std::uint8_t>(type), false, kPacketWireSize);
+        observer_->onControlSent(static_cast<std::uint8_t>(type), broadcast, kPacketWireSize);
 }
 
 Decision Router::forward(PacketHeader header, NodeAddress arrival) {
@@ -325,17 +446,18 @@ Decision Router::forward(PacketHeader header, NodeAddress arrival) {
     return Decision::unicast(next, header);
 }
 
-void Router::depositOnce(const PacketHeader& header) {
+bool Router::depositOnce(const PacketHeader& header) {
     // One deposit per packet per node (#4, 2026-11-10): the record holds the
     // IDs deposited for, overheard ones included (fidelity "deposited-ID
     // record size").
-    if (!deposited_.record(keyOf(header))) return;
-    if (!addNeighbor(header.previousHop)) return;
+    if (!deposited_.record(keyOf(header))) return false;
+    if (!addNeighbor(header.previousHop)) return true;
     // The table never holds a column for this node itself (§4.2.1).
-    if (header.source == self_ || !addColumn(header.source)) return;
+    if (header.source == self_ || !addColumn(header.source)) return true;
     // Eq. 4.1 with the ceiling of §4.2.4.
     const double value = table_.get(header.source, header.previousHop) + config_.deposit;
     setCell(header.source, header.previousHop, std::min(value, config_.pheromoneCeiling));
+    return true;
 }
 
 bool Router::addNeighbor(NodeAddress neighbor) {
@@ -398,12 +520,14 @@ void Router::decay() {
             eraseColumn(d);
     }
     reportState();
+    helloIfEmpty();
 }
 
 void Router::onLinkLost(NodeAddress neighbor) {
     // Fidelity "ch. 4: a neighbour lost by communications failure".
     if (neighbors_.erase(neighbor) != 0) eraseNeighborCells(neighbor);
     reportState();
+    helloIfEmpty();
 }
 
 bool Router::setCell(NodeAddress dest, NodeAddress neighbor, double value) {

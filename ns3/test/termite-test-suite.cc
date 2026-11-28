@@ -7,11 +7,13 @@
 //   legs run them inside ns-3 as core.yml runs them alone;
 // - the ns-3 header codec: roundtrip through a Packet, and a seeded fuzz of
 //   the reader a received data packet goes through (org rule 3);
-// - the adapter on static 802.11b topologies. The core has no hello or seed
-//   yet (#201), so a fresh network knows no neighbour; each test first lays
-//   trails or neighbours as packets of those nodes would, with raw frames
-//   sent through packet sockets (real frames, through the receivers'
-//   RouteInput and their neighbours' promiscuous reception). Then: data
+// - the adapter on static 802.11b topologies. Hellos (#201) introduce
+//   neighbours in the first 0.2 s; most tests then lay trails or neighbours
+//   as packets of those nodes would, with raw frames sent through packet
+//   sockets (real frames, through the receivers' RouteInput and their
+//   neighbours' promiscuous reception). Hello and seed on a fresh grid with
+//   no traffic, hellos stopping and restarting, and a fuzz of the control
+//   reader on the air (#201). Then: data
 //   delivered over the trail with the header on the air and off the
 //   delivered payload, the reply over the trail the data laid, route
 //   discovery (RREQ and RREP, one hop at a time at IPv4 TTL 1; #200, #156)
@@ -30,6 +32,7 @@
 #include "ns3/ipv4-address-helper.h"
 #include "ns3/ipv4-l3-protocol.h"
 #include "ns3/mobility-helper.h"
+#include "ns3/mobility-model.h"
 #include "ns3/packet-socket-address.h"
 #include "ns3/simulator.h"
 #include "ns3/socket.h"
@@ -43,6 +46,7 @@
 #include "ns3/yans-wifi-helper.h"
 
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -312,6 +316,19 @@ public:
         return m_nodes.Get(i)->GetObject<ns3::termite::RoutingProtocol>();
     }
     Ipv4Address Addr(uint32_t i) const { return m_ifs.GetAddress(i); }
+    /// At `at`, node `i` jumps to `where`.
+    void Move(double at, uint32_t i, Vector where) {
+        Ptr<MobilityModel> m = m_nodes.Get(i)->GetObject<MobilityModel>();
+        Simulator::Schedule(Seconds(at), [m, where] { m->SetPosition(where); });
+    }
+    /// True when node `i` holds pheromone for `destination` through any node.
+    bool Knows(uint32_t i, uint32_t destination) const {
+        for (uint32_t k = 0; k < m_nodes.GetN(); ++k) {
+            if (Proto(i)->Pheromone(Addr(destination), Addr(k)) > 0.0) return true;
+        }
+        return false;
+    }
+    uint32_t Size() const { return m_nodes.GetN(); }
     Ptr<Ipv4L3Protocol> L3(uint32_t i) const { return m_nodes.Get(i)->GetObject<Ipv4L3Protocol>(); }
 
     /// At `at`, node `from` sends the frame a Termite node would: `h` right
@@ -319,6 +336,12 @@ public:
     /// h.destination, to node `to`'s MAC address. No routing at `from`.
     void Lay(double at, uint32_t from, uint32_t to, const PacketHeader& h, uint8_t ipTtl = 64) {
         Simulator::Schedule(Seconds(at), &Net::SendRaw, this, from, to, h, ipTtl);
+    }
+
+    /// At `at`, node `from` sends `bytes` as the payload of a UDP datagram on
+    /// Termite's control port to node `to`: what its control socket reads.
+    void Control(double at, uint32_t from, uint32_t to, const std::vector<uint8_t>& bytes) {
+        Simulator::Schedule(Seconds(at), &Net::SendControlBytes, this, from, to, bytes);
     }
 
     /// Node `from` sends `count` data packets of kPayload bytes to `to`.
@@ -347,7 +370,8 @@ public:
     uint32_t routeAdded = 0;
     uint32_t dataDecisions = 0;
     uint32_t stateSizes = 0;
-    uint32_t controlEvents = 0;  ///< the core sends no control packet: stays 0
+    uint32_t controlEvents = 0;      ///< ControlTx and ControlRx events
+    std::set<uint8_t> controlKinds;  ///< the kinds they named
 
 private:
     void SendRaw(uint32_t from, uint32_t to, PacketHeader h, uint8_t ipTtl) {
@@ -364,6 +388,29 @@ private:
         ip.SetTtl(ipTtl);
         ip.SetPayloadSize(p->GetSize());
         p->AddHeader(ip);
+        Transmit(from, to, p);
+    }
+
+    void SendControlBytes(uint32_t from, uint32_t to, std::vector<uint8_t> bytes) {
+        Ptr<Packet> p = bytes.empty()
+                            ? Create<Packet>()
+                            : Create<Packet>(bytes.data(), static_cast<uint32_t>(bytes.size()));
+        UdpHeader udp;
+        udp.SetSourcePort(ns3::termite::RoutingProtocol::kTermitePort);
+        udp.SetDestinationPort(ns3::termite::RoutingProtocol::kTermitePort);
+        p->AddHeader(udp);
+        Ipv4Header ip;
+        ip.SetSource(Addr(from));
+        ip.SetDestination(Addr(to));
+        ip.SetProtocol(17);
+        ip.SetTtl(1);
+        ip.SetPayloadSize(p->GetSize());
+        p->AddHeader(ip);
+        Transmit(from, to, p);
+    }
+
+    /// Node `from` puts IPv4 packet `p` on the air, to node `to`'s MAC address.
+    void Transmit(uint32_t from, uint32_t to, Ptr<Packet> p) {
         Ptr<NetDevice> dev = m_devs.Get(from);
         Ptr<Socket> s = Socket::CreateSocket(m_nodes.Get(from),
                                              TypeId::LookupByName("ns3::PacketSocketFactory"));
@@ -399,8 +446,14 @@ private:
     }
     void DataDecision(Ipv4Address, swarm::core::RouteAction) { ++dataDecisions; }
     void StateSize(uint32_t, uint32_t) { ++stateSizes; }
-    void ControlTx(uint8_t, bool, uint32_t) { ++controlEvents; }
-    void ControlRx(uint8_t, uint32_t) { ++controlEvents; }
+    void ControlTx(uint8_t kind, bool, uint32_t) {
+        ++controlEvents;
+        controlKinds.insert(kind);
+    }
+    void ControlRx(uint8_t kind, uint32_t) {
+        ++controlEvents;
+        controlKinds.insert(kind);
+    }
 
     void Data(std::string node, Ipv4Address source, uint32_t id, uint8_t action, Ipv4Address next) {
         std::ostringstream os;
@@ -439,8 +492,9 @@ void FirstDataTx(std::vector<uint8_t>* out, Ptr<const Packet> p, Ptr<Ipv4>, uint
 /// control count does (swarm-routing/ns3-tools `routing-bench-run.cc`
 /// CountControlTx): a UDP packet whose first fragment's UDP destination port,
 /// read right after the IPv4 header, is not the data port is control (#95).
+/// Termite's own control packets are left out: the count is of data hops.
 struct TxCount {
-    uint32_t udp = 0;      ///< UDP packets sent on a radio interface
+    uint32_t udp = 0;      ///< UDP packets sent on a radio interface, not Termite control
     uint32_t control = 0;  ///< of them, what routing-bench would count as control
 };
 void CountTx(TxCount* c, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t iface) {
@@ -451,6 +505,10 @@ void CountTx(TxCount* c, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t iface) {
     if (ip.GetProtocol() != 17 || ip.GetFragmentOffset() != 0) return;
     UdpHeader udp;
     q->PeekHeader(udp);
+    // Termite's own control packets (hello, seed, RREQ, RREP) are control by
+    // right; what is counted here is the data.
+    constexpr uint16_t port = ns3::termite::RoutingProtocol::kTermitePort;
+    if (udp.GetSourcePort() == port && udp.GetDestinationPort() == port) return;
     ++c->udp;
     if (udp.GetDestinationPort() != kDataPort) ++c->control;
 }
@@ -529,10 +587,14 @@ private:
 struct ControlTx {
     uint32_t rreq = 0;
     uint32_t rrep = 0;
-    uint32_t other = 0;            ///< a control packet of another type, or unreadable
-    std::set<uint32_t> ttls;       ///< IPv4 TTLs control packets left with
-    std::set<Ipv4Address> to;      ///< their IPv4 destinations
-    std::set<Ipv4Address> rrepAt;  ///< the nodes (sources) that sent a RREP hop
+    uint32_t hello = 0;             ///< broadcast hellos
+    uint32_t helloReply = 0;        ///< unicast hellos (replies)
+    uint32_t seed = 0;              ///< seed hops
+    uint32_t other = 0;             ///< unreadable as a control header
+    std::set<uint32_t> ttls;        ///< IPv4 TTLs control packets left with
+    std::set<Ipv4Address> to;       ///< the IPv4 destinations of the unicast ones
+    std::set<Ipv4Address> helloTo;  ///< the IPv4 destinations of broadcast hellos
+    std::set<Ipv4Address> rrepAt;   ///< the nodes (sources) that sent a RREP hop
 };
 void CountControlTx(ControlTx* c, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t iface) {
     if (iface == 0) return;
@@ -545,16 +607,25 @@ void CountControlTx(ControlTx* c, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t iface
     constexpr uint16_t port = ns3::termite::RoutingProtocol::kTermitePort;
     if (udp.GetSourcePort() != port || udp.GetDestinationPort() != port) return;
     c->ttls.insert(ip.GetTtl());
-    c->to.insert(ip.GetDestination());
     const auto h = ns3::termite::ReadPacketHeader(q, kUdp);
-    if (h && h->type == PacketType::RouteRequest) {
-        ++c->rreq;
-    } else if (h && h->type == PacketType::RouteReply) {
+    if (!h) {
+        ++c->other;
+        return;
+    }
+    if (h->type == PacketType::Hello && h->nextHop == ::termite::core::kInvalidAddress) {
+        ++c->hello;
+        c->helloTo.insert(ip.GetDestination());
+        return;
+    }
+    c->to.insert(ip.GetDestination());
+    if (h->type == PacketType::RouteRequest) ++c->rreq;
+    if (h->type == PacketType::RouteReply) {
         ++c->rrep;
         c->rrepAt.insert(ip.GetSource());
-    } else {
-        ++c->other;
     }
+    if (h->type == PacketType::Hello) ++c->helloReply;
+    if (h->type == PacketType::Seed) ++c->seed;
+    if (h->type == PacketType::Data) ++c->other;
 }
 
 /// Route discovery in the adapter (#200): node 0 sends to node 3, which has
@@ -618,7 +689,7 @@ private:
         // walks 0 -> 1 or 2, which answers.
         NS_TEST_EXPECT_MSG_GT_OR_EQ(control.rreq, m_diamond ? 2u : 4u, "RREQ hops on the air");
         NS_TEST_EXPECT_MSG_GT_OR_EQ(control.rrep, m_diamond ? 1u : 2u, "RREP hops on the air");
-        NS_TEST_EXPECT_MSG_EQ(control.other, 0u, "no other control packet");
+        NS_TEST_EXPECT_MSG_EQ(control.other, 0u, "every control packet reads as Termite control");
         if (!m_diamond) {
             NS_TEST_EXPECT_MSG_EQ(
                 (control.rrepAt.count(n.Addr(2)) == 1 && control.rrepAt.count(n.Addr(1)) == 1),
@@ -686,6 +757,155 @@ private:
     }
 };
 
+/// A fresh 3 x 3 grid (200 m apart: each node hears the nodes beside it) with
+/// no traffic and no trail laid (#201): hellos introduce the neighbours,
+/// seeds the nodes further away, every control packet one hop at TTL 1.
+class HelloSeedGridTestCase : public TestCase {
+public:
+    HelloSeedGridTestCase()
+        : TestCase("adapter: on a fresh grid with no traffic, hellos find the neighbours and "
+                   "seeds the rest") {}
+
+private:
+    void DoRun() override {
+        std::vector<Vector> pos;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+                pos.push_back({200.0 * c, 200.0 * r, 0});
+        Net n(pos, 1);
+        ControlTx control;
+        for (uint32_t i = 0; i < n.Size(); ++i)
+            n.L3(i)->TraceConnectWithoutContext("Tx", MakeBoundCallback(&CountControlTx, &control));
+        std::vector<std::set<uint32_t>> known(n.Size());
+        for (double t = 0.5; t < 65.0; t += 0.5) {
+            Simulator::Schedule(Seconds(t), [&] {
+                for (uint32_t a = 0; a < n.Size(); ++a)
+                    for (uint32_t d = 0; d < n.Size(); ++d)
+                        if (d != a && n.Knows(a, d)) known[a].insert(d);
+            });
+        }
+        n.Run(65.0);
+
+        const auto beside = [](uint32_t a, uint32_t d) {
+            const int ra = static_cast<int>(a / 3), ca = static_cast<int>(a % 3);
+            const int rd = static_cast<int>(d / 3), cd = static_cast<int>(d % 3);
+            return std::abs(ra - rd) + std::abs(ca - cd) == 1;
+        };
+        for (uint32_t a = 0; a < n.Size(); ++a) {
+            bool beyond = false;
+            for (uint32_t d = 0; d < n.Size(); ++d) {
+                if (beside(a, d))
+                    NS_TEST_EXPECT_MSG_EQ(known[a].count(d), 1u, "a neighbour learnt");
+                if (d != a && !beside(a, d) && known[a].count(d) != 0) beyond = true;
+            }
+            NS_TEST_EXPECT_MSG_EQ(beyond, true, "a node beyond the neighbours learnt (seeds)");
+        }
+        NS_TEST_EXPECT_MSG_GT(control.hello, 0u, "hellos broadcast");
+        NS_TEST_EXPECT_MSG_GT(control.helloReply, 0u, "hellos answered");
+        NS_TEST_EXPECT_MSG_GT(control.seed, 0u, "seeds walked");
+        NS_TEST_EXPECT_MSG_EQ(control.other, 0u, "every control packet reads as Termite control");
+        NS_TEST_EXPECT_MSG_EQ((control.ttls == std::set<uint32_t>{1}), true, "control at TTL 1");
+        NS_TEST_EXPECT_MSG_EQ((control.helloTo == std::set<Ipv4Address>{Ipv4Address("10.1.1.255")}),
+                              true, "a hello goes to the subnet broadcast");
+    }
+};
+
+/// The control reader on the air (#201): 2000 seeded datagrams on Termite's
+/// control port, random or a valid control header changed, cut short or
+/// followed by bytes, reach node 1's RecvControl (under the sanitizers in
+/// CI's sanitized leg). Node 1 keeps working: data from 0 is still delivered.
+class ControlFuzzTestCase : public TestCase {
+public:
+    ControlFuzzTestCase() : TestCase("adapter: seeded fuzz of the control reader on the air") {}
+
+private:
+    void DoRun() override {
+        Net n({{0, 0, 0}, {100, 0, 0}}, 1);
+        uint64_t s = 0xC0DE;
+        std::vector<uint8_t> valid;
+        ::termite::core::encodePacket(
+            {PacketType::RouteRequest, n.Core(0), n.Core(1), n.Core(0), n.Core(1), 0x30000000, 4},
+            valid);
+        for (int i = 0; i < 2000; ++i) {
+            std::vector<uint8_t> b;
+            if (i % 2 == 0) {
+                b.resize(Mix(s) % 41);
+                for (auto& x : b)
+                    x = static_cast<uint8_t>(Mix(s));
+                if (!b.empty() && i % 4 == 0) b[0] = ::termite::core::kPacketWireVersion;
+            } else {
+                b = valid;
+                b[Mix(s) % b.size()] = static_cast<uint8_t>(Mix(s));
+                b[3] = static_cast<uint8_t>(i);  // a fresh message ID most times
+                const uint64_t shape = Mix(s) % 3;
+                if (shape == 1) b.resize(Mix(s) % b.size());
+                if (shape == 2) b.resize(b.size() + Mix(s) % 16, static_cast<uint8_t>(Mix(s)));
+            }
+            n.Control(0.5 + 0.004 * i, 0, 1, b);
+        }
+        n.Send(10.0, 0.25, 4, 0, n.Addr(1));
+        n.Run(12.0);
+        NS_TEST_EXPECT_MSG_EQ(n.received[1], 4u, "node 1 still delivers after the fuzz");
+    }
+};
+
+/// Ipv4L3Protocol "Tx" of one node: the times its broadcast hellos left.
+void HelloTimes(std::vector<double>* times, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t iface) {
+    if (iface == 0) return;
+    Ptr<Packet> q = p->Copy();
+    Ipv4Header ip;
+    q->RemoveHeader(ip);
+    if (ip.GetProtocol() != 17) return;
+    UdpHeader udp;
+    q->PeekHeader(udp);
+    if (udp.GetDestinationPort() != ns3::termite::RoutingProtocol::kTermitePort) return;
+    const auto h = ns3::termite::ReadPacketHeader(q, kUdp);
+    if (h && h->type == PacketType::Hello && h->nextHop == ::termite::core::kInvalidAddress)
+        times->push_back(Simulator::Now().GetSeconds());
+}
+
+/// Hellos only while the table is empty (#201): two nodes meet at start and
+/// stop; at 2 s node 1 leaves, node 0's table empties (link loss or decay),
+/// and its hellos start again.
+class HelloRestartTestCase : public TestCase {
+public:
+    HelloRestartTestCase()
+        : TestCase("adapter: hellos stop once the table is not empty and restart when it empties") {
+    }
+
+private:
+    void DoRun() override {
+        Net n({{0, 0, 0}, {100, 0, 0}}, 1);
+        std::vector<double> times;
+        n.L3(0)->TraceConnectWithoutContext("Tx", MakeBoundCallback(&HelloTimes, &times));
+        n.Move(2.0, 1, {5000, 0, 0});
+        bool emptied = false;
+        for (double t = 2.5; t < 40.0; t += 0.5) {
+            Simulator::Schedule(Seconds(t), [&] {
+                if (!n.Knows(0, 1)) emptied = true;
+            });
+        }
+        n.Run(40.0);
+        uint32_t early = 0;
+        uint32_t met = 0;
+        uint32_t late = 0;
+        for (double t : times) {
+            if (t < 0.2)
+                ++early;
+            else if (t < 2.0)
+                ++met;
+            else
+                ++late;
+        }
+        // One of the two sends the first hello; the other hears it first and
+        // replies instead. Either way no hello while both tables hold a row.
+        NS_TEST_EXPECT_MSG_LT_OR_EQ(early, 1u, "at most node 0's first hello");
+        NS_TEST_EXPECT_MSG_EQ(met, 0u, "no hello while the table is not empty");
+        NS_TEST_EXPECT_MSG_EQ(emptied, true, "node 0's table emptied after node 1 left");
+        NS_TEST_EXPECT_MSG_GT(late, 1u, "hellos again, every hello period, once it emptied");
+    }
+};
+
 /// Ipv4L3Protocol "Tx" of a relay: for each data packet it forwards, whether
 /// the next hop in its Termite header is the neighbour that copy came from.
 /// The copies are told apart by their IPv4 TTL (each held entry keeps its own
@@ -749,6 +969,48 @@ private:
     }
 };
 
+/// The same packet held twice, one copy's release a dead end (CodeRabbit on
+/// #248): after both copies are held, node 2 leaves and relay 1 loses it (a
+/// real MAC failure on data it sends 2). When 3 becomes known through 0, the
+/// copy from 0 has nowhere to go and is dropped, and the copy from 2 goes to
+/// 0. Each takes its own decision: the unicast is not given to the copy from 0.
+class HeldTwiceDropTestCase : public TestCase {
+public:
+    HeldTwiceDropTestCase()
+        : TestCase("adapter: a packet held twice, one release dropped, the other not misrouted") {}
+
+private:
+    void DoRun() override {
+        Net n({{-200, 0, 0}, {0, 0, 0}, {200, 0, 0}, {0, 2000, 0}}, 1);
+        n.Lay(0.1, 0, 1, Trail(n, 0, 0, 1, kTrailId, 32));
+        n.Lay(0.2, 2, 1, Trail(n, 2, 2, 1, kTrailId + 1, 32));
+        const PacketHeader viaZero{PacketType::Data, n.Core(0), n.Core(3), n.Core(0),
+                                   n.Core(1),        77,        31};
+        PacketHeader viaTwo = viaZero;
+        viaTwo.previousHop = n.Core(2);
+        n.Lay(0.5, 0, 1, viaZero, 50);
+        n.Lay(0.6, 2, 1, viaTwo, 40);
+        // Data 1 -> 2 at 0.3 s (resolves 2's MAC address) and at 0.8 s, after
+        // 2 has left: the MAC gives up, and 1 loses its row for 2.
+        n.Send(0.3, 0.5, 2, 1, n.Addr(2));
+        n.Move(0.7, 2, {200, 5000, 0});
+        RelayTx tx;
+        tx.arrivalByTtl = {{49, n.Addr(0)}, {39, n.Addr(2)}};
+        n.L3(1)->TraceConnectWithoutContext("Tx", MakeBoundCallback(&CountRelayTx, &tx));
+        uint32_t routeDrops = 0;
+        n.L3(1)->TraceConnectWithoutContext("Drop", MakeBoundCallback(&RouteDrop, &routeDrops));
+        bool lost = false;
+        Simulator::Schedule(Seconds(1.4),
+                            [&] { lost = n.Proto(1)->Pheromone(n.Addr(0), n.Addr(2)) == 0.0; });
+        n.Lay(1.5, 0, 1, {PacketType::Data, n.Core(3), n.Core(1), n.Core(0), n.Core(1), 99, 30});
+        n.Run(2.0);
+        NS_TEST_EXPECT_MSG_EQ(lost, true, "relay 1 lost node 2 before 3 became known");
+        NS_TEST_EXPECT_MSG_EQ(tx.forwarded, 1u, "one copy forwarded");
+        NS_TEST_EXPECT_MSG_EQ(tx.backOnArrival, 0u, "not the copy from 0 back to 0");
+        NS_TEST_EXPECT_MSG_GT_OR_EQ(routeDrops, 1u, "the copy from 0 dropped");
+    }
+};
+
 /// The Termite header's bytes 2-3 are the low bytes of the source address: for
 /// 10.1.166.21 they read 0x15A6, the control port, if taken for a UDP header.
 /// When the header rode in front of the UDP header, such a source's data had
@@ -778,19 +1040,30 @@ public:
 private:
     void DoRun() override {
         Net n({{0, 0, 0}, {100, 0, 0}, {50, 80, 0}}, 1);
-        // Node 0's packet to node 1, sent twice (a duplicate copy); node 2 overhears both.
-        n.Lay(0.1, 0, 1, Trail(n, 0, 0, 1, 7, 32));
-        n.Lay(0.2, 0, 1, Trail(n, 0, 0, 1, 7, 32));
+        // The hellos and their replies (#201) are over by 0.25 s. Then node
+        // 0's packet to node 1, sent twice (a duplicate copy); node 2
+        // overhears both.
+        n.Lay(0.3, 0, 1, Trail(n, 0, 0, 1, 7, 32));
+        n.Lay(0.4, 0, 1, Trail(n, 0, 0, 1, 7, 32));
+        double heardBefore = -1;
+        double addressedBefore = -1;
         double heard = -1;
         double addressed = -1;
+        Simulator::Schedule(Seconds(0.25), [&] {
+            heardBefore = n.Proto(2)->Pheromone(n.Addr(0), n.Addr(0));
+            addressedBefore = n.Proto(1)->Pheromone(n.Addr(0), n.Addr(0));
+        });
         Simulator::Schedule(Seconds(0.5), [&] {
             heard = n.Proto(2)->Pheromone(n.Addr(0), n.Addr(0));
             addressed = n.Proto(1)->Pheromone(n.Addr(0), n.Addr(0));
         });
         n.Run(0.6);
-        // Before the first decay tick (1 s): the initial 1 plus one deposit of 1.
-        NS_TEST_EXPECT_MSG_EQ_TOL(addressed, 2.0, 1e-12, "the addressee deposits once");
-        NS_TEST_EXPECT_MSG_EQ_TOL(heard, 2.0, 1e-12, "the overhearer deposits once");
+        // Before the first decay tick (1 s): one deposit of 1 for the two copies.
+        NS_TEST_EXPECT_MSG_GT(addressedBefore, 0.0, "the hellos made 0 a neighbour of 1");
+        NS_TEST_EXPECT_MSG_GT(heardBefore, 0.0, "and of 2");
+        NS_TEST_EXPECT_MSG_EQ_TOL(addressed - addressedBefore, 1.0, 1e-12,
+                                  "the addressee deposits once");
+        NS_TEST_EXPECT_MSG_EQ_TOL(heard - heardBefore, 1.0, 1e-12, "the overhearer deposits once");
         for (uint32_t node : n.actionNodes) {
             NS_TEST_EXPECT_MSG_NE(node, 2u, "an overheard frame is never acted on");
         }
@@ -869,8 +1142,9 @@ private:
         NS_TEST_EXPECT_MSG_GT(seen->routeAdded, 0u, "RouteChanged: trails added");
         NS_TEST_EXPECT_MSG_GT(seen->dataDecisions, 0u, "DataDecision: data routed");
         NS_TEST_EXPECT_MSG_GT(seen->stateSizes, 0u, "StateSize: the table changed");
-        NS_TEST_EXPECT_MSG_EQ(seen->controlEvents, 0u,
-                              "no control packet: a data header is not control");
+        NS_TEST_EXPECT_MSG_GT(seen->controlEvents, 0u, "ControlTx/Rx: hellos (#201)");
+        NS_TEST_EXPECT_MSG_EQ(seen->controlKinds.count(static_cast<uint8_t>(PacketType::Data)), 0u,
+                              "a data header is never control");
         NS_TEST_EXPECT_MSG_EQ(ns3::termite::RoutingProtocol::GetKindName(
                                   ns3::termite::RoutingProtocol::GetTypeId(), 4),
                               std::string("RREQ"), "kind 4 named");
@@ -893,6 +1167,10 @@ public:
         AddTestCase(new RouteDiscoveryTestCase(true), TestCase::Duration::QUICK);
         AddTestCase(new UnknownDestinationTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldTwiceTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new HeldTwiceDropTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new HelloSeedGridTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new HelloRestartTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new ControlFuzzTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ControlLookalikeTestCase, TestCase::Duration::QUICK);
         AddTestCase(new OverhearTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ObserverTestCase, TestCase::Duration::QUICK);
