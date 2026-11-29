@@ -1,0 +1,27 @@
+# The change-test smoke (smoke.yaml) for #253: base 14da45e (its base on main),
+# head f469b8e (its squash-merge commit). Both commits predate the swarm-core
+# v2.1.1 pin bump (#257, 976f86b); the cells build on benchmark-cell.yml's
+# dependencies at the dispatch ref (main), so both arms run on the same
+# (current) dependency set.
+generation: smoke-f469b8e-14da45e
+ref: main
+repo: swarm-routing/Termite
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+control: base
+image: ghcr.io/swarm-routing/ns3-dev@sha256:2fb198aa6761595b09716e347d1690f8fe6061dc88acd3e6b0f8cb47e4d70c96
+pins:
+  base: {source_sha: 14da45e2730511d621a832429a4f4cfdf4f36072}
+  head: {source_sha: f469b8ee5e29b0f64ff956c9c6f2a6796bd0b5a8}
+
+arms:
+  base: ""
+  head: ""
+
+cells:
+  grid-rwp: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=30 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --firstRun=1 --runs=20 --protocols=termite"}}
+  static-mesh: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=300 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --firstRun=1 --runs=20 --protocols=termite"}}
+
+jobs:
+  - {arms: [base, head], cells: "*"}
