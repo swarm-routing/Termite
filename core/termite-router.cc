@@ -52,7 +52,8 @@ Router::Router(NodeAddress self, const Config& config, swarm::core::IRng& rng,
                swarm::core::ITimerScheduler& timers)
     : self_(self), config_(config), rng_(rng), timers_(timers), table_(config.tableCapacity),
       forwarded_(config.duplicateListSize), deposited_(config.depositRecordSize),
-      failedHops_(config.duplicateListSize), retainPerPeriod_(config.deterministicMath ? swarm::core::det::exp(-config.decayRate)
+      failedHops_(config.duplicateListSize),
+      retainPerPeriod_(config.deterministicMath ? swarm::core::det::exp(-config.decayRate)
                                                 : std::exp(-config.decayRate)) {}
 
 void Router::start() {

@@ -97,8 +97,7 @@ void RoutingProtocol::DoInitialize() {
     // constants are core::Config's defaults, each sourced in docs/fidelity.md.
     core::Config config;
     config.deterministicMath = m_deterministicMath;
-    m_router = std::make_unique<core::Router>(ToNodeAddress(MainAddress()), config, Rng(),
-                                              Timers());
+    m_router = std::make_unique<core::Router>(ToNodeAddress(MainAddress()), config, Rng(), Timers());
     m_output = std::make_unique<Output>(*this);
     m_router->setObserver(&Observer());
     m_router->setOutput(m_output.get());

@@ -316,7 +316,8 @@ void TestDeterministicMath(Checker& c) {
     const auto a = run(true, n);
     c.check(a == run(true, n), "on: the same seed gives the same hops");
     int viaTwo = 0;
-    for (const NodeAddress hop : a) viaTwo += hop == 2 ? 1 : 0;
+    for (const NodeAddress hop : a)
+        viaTwo += hop == 2 ? 1 : 0;
     const double expected = 1.0 / (1.0 + std::pow(5.0 / 4.0, 10.0));
     c.check(std::fabs(viaTwo / double(n) - expected) < 0.02, "on: K enters as (P + K)^F");
 }
