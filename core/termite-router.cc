@@ -549,11 +549,12 @@ Decision Router::onUndelivered(const PacketHeader& sent, NodeAddress arrival) {
     // when the failure record below has forgotten it (CodeRabbit on #253).
     const PacketHeader& again = sent;
     // Fidelity "ch. 4: resend bound" (repo choice, #202): the neighbours that
-    // failed for this packet are recorded and never chosen for it again,
-    // even if their rows come back (CodeRabbit on #253). While the record
-    // holds the packet, a node resends it at most once per neighbour, then
-    // the dead end drops it; past that, its TTL ends the chain. A resend is
-    // not held.
+    // failed for this packet are recorded and, while the capped record holds
+    // the packet, not chosen for it again, even if their rows come back
+    // (CodeRabbit on #253): at most one resend per neighbour, then the dead
+    // end drops it. Once the record has evicted the packet, a failed
+    // neighbour can be chosen again, and the TTL each resend costs ends the
+    // chain. A resend is not held.
     const std::set<NodeAddress>& failed = failedHops_.add(keyOf(again), sent.nextHop);
     if (!knows(again.destination)) return observed(again, Decision::drop());
     // The key is already recorded as forwarded to the failed neighbour;
