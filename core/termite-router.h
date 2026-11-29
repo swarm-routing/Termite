@@ -195,8 +195,9 @@ public:
     /// [R05] §4.3.4, #202). `sent` is the header it left with (nextHop the
     /// failed neighbour), `arrival` the link it came in on (kInvalidAddress
     /// at its source). The failed neighbour's row goes (as onLinkLost), then
-    /// eq. 4.3 picks another neighbour, never the arrival link, with the TTL
-    /// the failed send had. Unicast with the header to send, or Drop (a dead
+    /// eq. 4.3 picks another neighbour, never the arrival link nor one this
+    /// packet failed at; the resend costs a TTL hop. Unicast with the header
+    /// to send, or Drop (a dead
     /// end, or the destination no longer known: a resend is not held).
     Decision onUndelivered(const PacketHeader& sent, NodeAddress arrival);
 

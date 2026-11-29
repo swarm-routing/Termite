@@ -24,10 +24,10 @@ void TestUndeliveredResend(Checker& c) {
     c.check(h.router.neighbors().count(failed) == 0 && !h.router.table().contains(9, failed),
             "the failed neighbour's row is gone");
     c.check(again.action == RouteAction::Unicast && again.nextHop != failed &&
-                again.message->ttl == first.message->ttl &&
+                again.message->ttl == first.message->ttl - 1 &&
                 again.message->messageId == first.message->messageId &&
                 again.message->previousHop == 0 && again.message->nextHop == again.nextHop,
-            "resent to another neighbour, same packet, same TTL");
+            "resent to another neighbour, same packet, one more TTL hop");
     c.check(h.router.forwarded().nextHopOf(key) == again.nextHop,
             "the duplicate list holds the new next hop");
 
@@ -56,6 +56,34 @@ void TestUndeliveredResend(Checker& c) {
     c.check(back.router.table().contains(9, a), "a's row is back");
     c.check(back.router.onUndelivered(*toB.message, kInvalidAddress).action == RouteAction::Drop,
             "failed at b too: not back to a, which failed for this packet");
+
+    // The bound holds when the failure record forgets a packet (CodeRabbit on
+    // #253): with a record of one packet, P fails at a, Q's failure evicts
+    // P's history, a is heard again, and P keeps failing as its next hops
+    // come and go. Every resend costs a TTL hop, so the chain still ends.
+    Config tiny;
+    tiny.duplicateListSize = 1;
+    Harness ev(0, tiny);
+    for (NodeAddress n : {1, 2, 3}) {
+        ev.router.onReceive(dataFrame(n, 0, n, 0, 1));
+        ev.router.onReceive(dataFrame(9, 0, n, 0, 40 + static_cast<std::uint32_t>(n)));
+        ev.router.onReceive(dataFrame(8, 0, n, 0, 50 + static_cast<std::uint32_t>(n)));
+    }
+    Decision p = ev.router.originate(9);
+    int resends = 0;
+    std::uint32_t heard = 100;
+    while (p.action == RouteAction::Unicast && resends <= 64) {
+        const NodeAddress gone = p.nextHop;
+        const Decision q = ev.router.originate(8);  // another packet fails: P's history goes
+        if (q.action == RouteAction::Unicast) ev.router.onUndelivered(*q.message, kInvalidAddress);
+        p = ev.router.onUndelivered(*p.message, kInvalidAddress);
+        ++resends;
+        for (NodeAddress n : {1, 2, 3})  // every neighbour is heard again, gone included
+            ev.router.onReceive(dataFrame(n, 0, n, 0, heard++));
+        ev.router.onReceive(dataFrame(9, 0, gone, 0, heard++));
+    }
+    c.check(p.action == RouteAction::Drop && resends <= 32,
+            "the resends of one packet end within its data TTL");
 
     // A relay never resends on the link the packet arrived on.
     Harness r(0);

@@ -1038,6 +1038,18 @@ void RecordDataTx(std::set<SentKey>* sent, uint32_t node, Ptr<const Packet> p, P
     sent->insert({node, ToIpv4Address(h->source), h->messageId, ToIpv4Address(h->nextHop)});
 }
 
+/// Ipv4L3Protocol "Rx": counts Termite control packets (UDP from and to
+/// kTermitePort) the node's IPv4 layer took in.
+void CountControlIn(uint32_t* count, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t) {
+    Ptr<Packet> q = p->Copy();
+    Ipv4Header ip;
+    q->RemoveHeader(ip);
+    UdpHeader udp;
+    if (ip.GetProtocol() != 17 || !q->PeekHeader(udp)) return;
+    constexpr uint16_t port = ns3::termite::RoutingProtocol::kTermitePort;
+    if (udp.GetSourcePort() == port && udp.GetDestinationPort() == port) ++*count;
+}
+
 /// The resends in a Data trace: a node's first Unicast decision on a packet
 /// (source, ID) went to `failed`, and a later Unicast decision of the same
 /// node on the same packet went elsewhere. Returns them as (node, source,
@@ -1142,17 +1154,31 @@ private:
         n.Move(4.0, 1, {150, 5000, 0});
         std::set<SentKey> sent;
         n.L3(0)->TraceConnectWithoutContext("Tx", MakeBoundCallback(&RecordDataTx, &sent, 0u));
+        // Node 2's IPv4 "Rx", keyed as node 0's sends are (the same frame).
+        std::set<SentKey> atTwo;
+        n.L3(2)->TraceConnectWithoutContext("Rx", MakeBoundCallback(&RecordDataTx, &atTwo, 0u));
+        // Control node 0's IPv4 layer took in (addressed or broadcast to it):
+        // what would have set the base's forwarding callback.
+        uint32_t controlIn = 0;
+        n.L3(0)->TraceConnectWithoutContext("Rx", MakeBoundCallback(&CountControlIn, &controlIn));
         n.Run(5.5);
         const auto resends = Resends(n.trace, n.Addr(1));
         uint32_t fromZero = 0;
         bool onAir = true;
+        bool viaTwo = true;
+        bool reached = true;
         for (const auto& r : resends) {
             if (std::get<0>(r) != 0) continue;
             ++fromZero;
+            viaTwo = viaTwo && std::get<3>(r) == n.Addr(2);
             onAir = onAir && sent.count(r) != 0;
+            reached = reached && atTwo.count(r) != 0;
         }
-        NS_TEST_EXPECT_MSG_GT(fromZero, 0u, "node 0 decided a packet to 1 again, to 2");
-        NS_TEST_EXPECT_MSG_EQ(onAir, true, "and it went on the air");
+        NS_TEST_EXPECT_MSG_EQ(controlIn, 0u, "node 0 took in no control packet");
+        NS_TEST_EXPECT_MSG_GT(fromZero, 0u, "node 0 decided a packet to 1 again");
+        NS_TEST_EXPECT_MSG_EQ(viaTwo, true, "to node 2");
+        NS_TEST_EXPECT_MSG_EQ(onAir, true, "it went on the air");
+        NS_TEST_EXPECT_MSG_EQ(reached, true, "and node 2 received it");
     }
 };
 

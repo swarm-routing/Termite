@@ -544,15 +544,16 @@ Decision Router::onUndelivered(const PacketHeader& sent, NodeAddress arrival) {
         return Decision::drop();
     // §4.2.3: the neighbour that cannot be reached loses its row at once.
     onLinkLost(sent.nextHop);
-    // Fidelity "ch. 4: TTL on a resend" (repo choice, #202): the failed hop
-    // carried nothing, so the resend leaves with the TTL the failed send had.
-    PacketHeader again = sent;
-    if (again.ttl < 255) again.ttl = static_cast<std::uint8_t>(again.ttl + 1);
+    // Fidelity "ch. 4: TTL on a resend" (repo choice, #202): a resend costs a
+    // TTL hop like any send, so the data TTL bounds a packet's resends even
+    // when the failure record below has forgotten it (CodeRabbit on #253).
+    const PacketHeader& again = sent;
     // Fidelity "ch. 4: resend bound" (repo choice, #202): the neighbours that
     // failed for this packet are recorded and never chosen for it again,
-    // even if their rows come back (CodeRabbit on #253). So a node resends a
-    // packet at most once per neighbour, then the dead end drops it. A
-    // resend is not held.
+    // even if their rows come back (CodeRabbit on #253). While the record
+    // holds the packet, a node resends it at most once per neighbour, then
+    // the dead end drops it; past that, its TTL ends the chain. A resend is
+    // not held.
     const std::set<NodeAddress>& failed = failedHops_.add(keyOf(again), sent.nextHop);
     if (!knows(again.destination)) return observed(again, Decision::drop());
     // The key is already recorded as forwarded to the failed neighbour;
