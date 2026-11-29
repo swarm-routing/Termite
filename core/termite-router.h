@@ -13,8 +13,8 @@
 // neighbour) as [R05] §4.2.1's rows and columns; the next hop is drawn with
 // swarm-core's rouletteSelect.
 //
-// Route discovery (#200), hello and seed (#201) go through IRouterOutput. Not
-// yet here: resending a packet whose next hop failed (#202).
+// Route discovery (#200), hello and seed (#201) go through IRouterOutput; a
+// data packet whose next hop failed is resent through onUndelivered (#202).
 #ifndef TERMITE_CORE_ROUTER_H
 #define TERMITE_CORE_ROUTER_H
 
@@ -78,6 +78,24 @@ public:
 private:
     std::size_t capacity_;
     std::set<PacketKey> seen_;
+    std::deque<PacketKey> order_;
+};
+
+/// The neighbours each recent packet could not be delivered to (fidelity
+/// "ch. 4: resend bound", #202): while a packet is held here, a resend never
+/// picks one of them again; an evicted packet's resends are bounded by its TTL.
+/// Bounded, oldest packet forgotten first (org rule 7; the duplicate list's
+/// size, the same span of recent packets).
+class FailedHops {
+public:
+    explicit FailedHops(std::size_t capacity) : capacity_(capacity < 1 ? 1 : capacity) {}
+    /// Records that `key` failed at `neighbor`; returns every neighbour it failed at.
+    const std::set<NodeAddress>& add(const PacketKey& key, NodeAddress neighbor);
+    std::size_t size() const { return failed_.size(); }
+
+private:
+    std::size_t capacity_;
+    std::map<PacketKey, std::set<NodeAddress>> failed_;
     std::deque<PacketKey> order_;
 };
 
@@ -173,6 +191,18 @@ public:
     /// ([R05] §4.2.3, p. 73).
     void onLinkLost(NodeAddress neighbor);
 
+    /// A data packet this node sent could not be delivered to its next hop
+    /// (fidelity "ch. 4: a packet whose next hop has gone may be resent",
+    /// [R05] §4.3.4, #202). `sent` is the header it left with (nextHop the
+    /// failed neighbour), `arrival` the link it came in on (kInvalidAddress
+    /// at its source). The failed neighbour's row goes (as onLinkLost), then
+    /// eq. 4.3 picks another neighbour, never the arrival link nor, while the
+    /// failure record holds the packet, one it failed at; the resend costs a
+    /// TTL hop. Unicast with the header
+    /// to send, or Drop (a dead
+    /// end, or the destination no longer known: a resend is not held).
+    Decision onUndelivered(const PacketHeader& sent, NodeAddress arrival);
+
     /// One decay period: eq. 4.2 on every cell, then the removals of §4.2.3.
     /// start() calls it on the timer; public for the adapter and the tests.
     void decay();
@@ -201,7 +231,8 @@ private:
 
     /// Eq. 4.3 towards header.destination, never back on `arrival`. Data for
     /// an unknown destination is held; control for one is dropped.
-    Decision forward(PacketHeader header, NodeAddress arrival);
+    Decision forward(PacketHeader header, NodeAddress arrival,
+                     const std::set<NodeAddress>* excluded = nullptr);
     /// Holds data for an unknown destination and starts its route request.
     Decision hold(const PacketHeader& header, NodeAddress arrival);
     /// The RREQs of a new request for `destination` (Table 4.1: two walks).
@@ -260,6 +291,7 @@ private:
     std::set<NodeAddress> neighbors_;
     ForwardedList forwarded_;
     DepositRecord deposited_;
+    FailedHops failedHops_;
     std::uint32_t nextMessageId_ = 0;
     double retainPerPeriod_;
     swarm::core::IRouterObserver* observer_ = nullptr;

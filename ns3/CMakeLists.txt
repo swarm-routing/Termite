@@ -62,6 +62,7 @@ build_lib(
     ${termite_core_dir}/test/test-packet-codec.cc
     ${termite_core_dir}/test/test-discovery.cc
     ${termite_core_dir}/test/test-hello-seed.cc
+    ${termite_core_dir}/test/test-resend.cc
     ${termite_core_dir}/test/test-network.cc
     ${termite_core_dir}/test/test-observer.cc
     ${termite_core_dir}/test/test-router.cc

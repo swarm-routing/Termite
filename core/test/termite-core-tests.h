@@ -41,6 +41,7 @@ void TestHelloReply(Checker& c);
 void TestSeedWalk(Checker& c);
 void TestHelloSeedGrid(Checker& c);
 void TestControlFuzz(Checker& c);
+void TestUndeliveredResend(Checker& c);
 void TestObserverCallbacks(Checker& c);
 void TestObserverRouteChanges(Checker& c);
 void TestObserverIsReadOnly(Checker& c);

@@ -40,7 +40,11 @@
 //  - promiscuous reception ([R05] §4.2.2): every 802.11 frame addressed to
 //    another node is read too, and a valid header goes to onReceive, which
 //    deposits and returns None.
-//  - a link failure (swarm-core's WifiLinkMonitor): core::Router::onLinkLost.
+//  - a link failure (swarm-core's WifiLinkMonitor): core::Router::onLinkLost;
+//    and a data packet the MAC gave up on (OnDataUndelivered, #202):
+//    core::Router::onUndelivered picks another neighbour and the packet is
+//    resent with the core's header (ForwardData, on the forwarding callback
+//    of the data path), or it is lost.
 //  - decay, hellos and seeds: core::Router::start(), on the Timers() port.
 #ifndef TERMITE_ROUTING_PROTOCOL_H
 #define TERMITE_ROUTING_PROTOCOL_H
@@ -100,6 +104,8 @@ protected:
     void StartDiscovery(Ipv4Address dst) override;
     void RecvControl(Ptr<Packet> p, Ipv4Address from, Ipv4Address receiver) override;
     void OnLinkFailure(Ipv4Address neighbor) override;
+    void OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address failedNext,
+                           Ipv4Address prev) override;
 
 private:
     class Output;  // the core's route-discovery sends (core::IRouterOutput)
@@ -125,6 +131,9 @@ private:
     std::unique_ptr<Output> m_output;  // declared before the router: outlives it
     std::unique_ptr<core::Router> m_router;
     TracedCallback<Ipv4Address, uint32_t, uint8_t, Ipv4Address> m_dataTrace;
+    /// The forwarding callback of the last data packet RouteInput handled,
+    /// for resends after a MAC failure (#202).
+    UnicastForwardCallback m_dataUcb;
 };
 
 }  // namespace termite
