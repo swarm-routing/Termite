@@ -7,8 +7,8 @@
 # tools/checks/check-swarm-core-pin.py --bump, which writes it with
 # tools/checks/release_lock.py), and the `swarm-core / pin` check verifies it.
 SWARM_CORE_REPO=swarm-routing/swarm-core
-SWARM_CORE_TAG=v2.1.1
-SWARM_CORE_COMMIT=11e100b91fc6fb82b23ee2bb42fcde1383943736
-SWARM_CORE_VERSION=2.1.1
-SWARM_CORE_ASSET=swarm-core-2.1.1.tar.gz
-SWARM_CORE_SHA256=0fcd18874ff568c6ea3a23231b7c635e53aead017d4a609c1236399e0bffba3f
+SWARM_CORE_TAG=v2.2.0
+SWARM_CORE_COMMIT=c54cbbcd97b8277db6423ddd070a214f407aeda5
+SWARM_CORE_VERSION=2.2.0
+SWARM_CORE_ASSET=swarm-core-2.2.0.tar.gz
+SWARM_CORE_SHA256=f71ca2fe95fa285e36525bca461d1f510b8b4307b39ec6b0c4a684fb77859431

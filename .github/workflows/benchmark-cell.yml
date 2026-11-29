@@ -74,5 +74,5 @@ jobs:
       key: ${{ inputs.key }}
       modules: termite=ns3
       dependencies: |
-        swarm-core=swarm-routing/swarm-adapter-ns3@327bb7f14e753201e57b127072ee82da7b71641b
+        swarm-core=swarm-routing/swarm-adapter-ns3@36d9d75eddbd2c8489bfaba822f7abd89163463a
         routing-bench=swarm-routing/ns3-tools@3d279b83392a00288050574cee4288f30205658b:ns3/routing-bench
