@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT OR GPL-2.0-only
 //
 // Next-hop failure (#202): a data packet whose next hop could not be reached
-// is resent on another neighbour ([R05] §4.3.4), the failed row removed, the
-// resends bounded by the neighbours left, never back on the arrival link.
+// is resent on another neighbour ([R05] §4.3.4), the failed row removed,
+// never back on the arrival link. A packet's resends are bounded by its
+// neighbours while the failure record holds it, and by its data TTL (each
+// resend costs a hop) once the record has evicted it.
 #include "termite-core-tests.h"
 
 namespace termite::core::test {
