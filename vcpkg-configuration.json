@@ -8,7 +8,7 @@
     {
       "kind": "git",
       "repository": "https://github.com/swarm-routing/vcpkg-registry",
-      "baseline": "3a0aee70b4e0fe696564d21fffd6390ac649a444",
+      "baseline": "96a9887e4728cbc1f4042b6107f9f7794d2ec0c2",
       "packages": [
         "swarm-core"
       ]
