@@ -320,6 +320,68 @@ void TestDeterministicMath(Checker& c) {
         viaTwo += hop == 2 ? 1 : 0;
     const double expected = 1.0 / (1.0 + std::pow(5.0 / 4.0, 10.0));
     c.check(std::fabs(viaTwo / double(n) - expected) < 0.02, "on: K enters as (P + K)^F");
+
+    // TRM-001 preventive action: libm and det:: disagree by 1 ulp at some
+    // inputs (the defaults, τ = 0.105 and F = 2, are not among them on glibc),
+    // so the switch is checked at a non-default decay rate and sensitivity.
+    // Each setting must give the bits of its own function, and each cell below
+    // is one where det:: and glibc's libm differ.
+    // volatile: the compiler folds a constant std::exp or std::pow with its own
+    // maths, not the C library's the router calls at run time.
+    // 0.346, where det::exp and glibc's exp differ
+    const volatile double kTau = 0x1.624dd2f1a9fbfp-2;
+    for (const bool det : {false, true}) {
+        Config cfg;
+        cfg.deterministicMath = det;
+        cfg.decayRate = kTau;
+        Harness h(0, cfg);
+        std::uint32_t id = 1;
+        hear(h.router, 2, 2, 10, id);
+        hear(h.router, 5, 1, 1, id);
+        h.router.start();
+        h.events.runUntil(1.0);
+        const double factor = det ? swarm::core::det::exp(-kTau) : std::exp(-kTau);
+        c.check(h.router.table().get(5, 1) == 2.0 * factor,
+                det ? "on, τ = 0.346: the decay factor is det::exp, to the bit"
+                    : "off, τ = 0.346: the decay factor is std::exp, to the bit");
+    }
+
+    // Eq. 4.3 weights, read through the roulette: neighbour 1 holds 2 and
+    // neighbour 2 holds 5 (checked below), so the weights are (2/5)^F and 1.
+    // One draw, u, picks neighbour 1 when u * (w1 + w2) - w1 < 0, a test that
+    // moves with the last bit of w1. At F = 22.33 this u sits where det::pow's
+    // w1 and libm's differ.
+    struct FixedRng : swarm::core::IRng {
+        explicit FixedRng(double u) : u_(u) {}
+        double uniform() override { return u_; }
+        int uniformInt(int) override { return 0; }
+        double u_;
+    };
+    const volatile double kF = 22.33;
+    const volatile double kRatio = 0.4;
+    const volatile double kOne = 1.0;
+    constexpr double kU = 0x1.656337a6072cap-30;
+    auto picksFirst = [](double w1, double w2) { return kU * (w1 + w2) - w1 < 0.0; };
+    for (const bool det : {false, true}) {
+        Config cfg;
+        cfg.deterministicMath = det;
+        cfg.sensitivity = kF;
+        EventQueue events;
+        FixedRng rng(kU);
+        Router router(0, cfg, rng, events);
+        std::uint32_t id = 1;
+        hear(router, 9, 1, 1, id);
+        hear(router, 9, 2, 4, id);
+        const NodeAddress hop = router.onReceive(dataFrame(7, 9, 3, 0, 300000)).nextHop;
+        c.check(router.table().get(9, 1) == 2.0 && router.table().get(9, 2) == 5.0,
+                "the cells the weights are read from");
+        const double w1 = det ? swarm::core::det::pow(kRatio, kF) : std::pow(kRatio, kF);
+        const double w2 = det ? swarm::core::det::pow(kOne, kF) : std::pow(kOne, kF);
+        const bool want = picksFirst(w1, w2);
+        c.check(hop == (want ? 1 : 2),
+                det ? "on, F = 22.33: the weights are det::pow, to the bit"
+                    : "off, F = 22.33: the weights are std::pow, to the bit");
+    }
 }
 
 void TestLinkLost(Checker& c) {

@@ -50,6 +50,7 @@ sequenceDiagram
 
 | ID | RCAPA | RCAPA ticket | Fixed in |
 |----|-------|--------------|----------|
+| TRM-001 | [core calls libm exp and pow, so native and WebAssembly builds differ by 1 ULP](rcapa-libm-exp-pow-differs-across-platforms.md) | [swarm-routing/Termite#259](https://github.com/swarm-routing/Termite/issues/259) | on `main` in swarm-routing/Termite#262 and swarm-routing/Termite#264; no release yet |
 
 ## Adding one: the ticket first
 
