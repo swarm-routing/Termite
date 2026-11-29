@@ -68,8 +68,8 @@ TypeId RoutingProtocol::GetTypeId() {
             .AddAttribute("DeterministicMath",
                           "Use swarm-core's deterministic exp and pow (the same bits on every "
                           "platform) for the decay factor and the forwarding weights, not the "
-                          "libm's. Off by default (fidelity: ch. 4 deterministic math, #259).",
-                          BooleanValue(false),
+                          "libm's. On by default (fidelity: ch. 4 deterministic math, #259).",
+                          BooleanValue(true),
                           MakeBooleanAccessor(&RoutingProtocol::m_deterministicMath),
                           MakeBooleanChecker())
             .AddTraceSource("Data",

@@ -274,11 +274,11 @@ void TestPeriodicDecay(Checker& c) {
     c.check(h.events.pending() == 1, "exactly one decay tick pending");
 }
 
-/// Fidelity "ch. 4: deterministic math" (#259): off by default; on routes eq.
+/// Fidelity "ch. 4: deterministic math" (#259): on by default; on routes eq.
 /// 4.2's factor and eq. 4.3's weights through swarm-core's det::exp and
 /// det::pow, the same maths to the last bit or two.
 void TestDeterministicMath(Checker& c) {
-    c.check(!Config{}.deterministicMath, "default off");
+    c.check(Config{}.deterministicMath, "default on");
 
     // Decay: after one period a cell is value * e^(-τ), with either function.
     for (const bool det : {false, true}) {
