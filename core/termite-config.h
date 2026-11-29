@@ -89,6 +89,13 @@ struct Config {
     /// paper sets none (up to N² values, §4.3.3, p. 78); 4096 holds 100
     /// destinations over 40 neighbours. Org rule 7.
     std::size_t tableCapacity = 4096;
+    /// Fidelity "ch. 4: deterministic math": repo choice (#259, RCAPA TRM-001).
+    /// False (default) calls the libm's std::exp and std::pow (decay factor,
+    /// eq. 4.2; forwarding weights, eq. 4.3), whose last bit differs between
+    /// libms. True calls swarm-core's swarm::core::det::exp and det::pow
+    /// (swarm-core v2.2.0, swarm-det-math.h): the same bits on every
+    /// conforming platform. The maths is the same; only the rounding differs.
+    bool deterministicMath = false;
 };
 
 }  // namespace termite::core

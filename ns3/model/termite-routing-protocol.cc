@@ -5,6 +5,7 @@
 #include "termite-header.h"
 #include "termite-router.h"
 
+#include "ns3/boolean.h"
 #include "ns3/ipv4.h"
 #include "ns3/log.h"
 #include "ns3/loopback-net-device.h"
@@ -64,6 +65,13 @@ TypeId RoutingProtocol::GetTypeId() {
             .SetParent<SwarmRoutingBase>()
             .SetGroupName("Termite")
             .AddConstructor<RoutingProtocol>()
+            .AddAttribute("DeterministicMath",
+                          "Use swarm-core's deterministic exp and pow (the same bits on every "
+                          "platform) for the decay factor and the forwarding weights, not the "
+                          "libm's. Off by default (fidelity: ch. 4 deterministic math, #259).",
+                          BooleanValue(false),
+                          MakeBooleanAccessor(&RoutingProtocol::m_deterministicMath),
+                          MakeBooleanChecker())
             .AddTraceSource("Data",
                             "A data decision this node carried out (source, message ID, "
                             "RouteAction byte, next hop).",
@@ -87,8 +95,10 @@ void RoutingProtocol::DoInitialize() {
     // The interfaces are up by now (addresses are assigned before the
     // simulation starts), so the node's address is known. The protocol
     // constants are core::Config's defaults, each sourced in docs/fidelity.md.
-    m_router = std::make_unique<core::Router>(ToNodeAddress(MainAddress()), core::Config{}, Rng(),
-                                              Timers());
+    core::Config config;
+    config.deterministicMath = m_deterministicMath;
+    const core::NodeAddress self = ToNodeAddress(MainAddress());
+    m_router = std::make_unique<core::Router>(self, config, Rng(), Timers());
     m_output = std::make_unique<Output>(*this);
     m_router->setObserver(&Observer());
     m_router->setOutput(m_output.get());
