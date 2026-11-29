@@ -223,7 +223,10 @@ void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& h
     Ptr<Packet> q = AddPacketHeader(StripPacketHeader(p, protocol), protocol, *d.message);
     Ipv4Header out = header;
     out.SetPayloadSize(q->GetSize());
-    ResendData(q, out, next);
+    // ForwardData with the callback captured on the data path, not
+    // ResendData: the base's callback is set only once this node has
+    // received control through the base's RouteInput (CodeRabbit on #253).
+    if (!m_dataUcb.IsNull()) ForwardData(q, out, next, m_dataUcb);
 }
 
 bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
@@ -247,6 +250,9 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         return SwarmRoutingBase::RouteInput(p, header, idev, ucb, mcb, lcb, ecb);
     }
     const int32_t iif = ipv4->GetInterfaceForDevice(idev);
+    // The forwarding callback for resends (#202): the base keeps its own only
+    // from its RouteInput, which Termite's data never passes through.
+    if (!ucb.IsNull()) m_dataUcb = ucb;
     if (DynamicCast<const LoopbackNetDevice>(idev)) {
         if (ipv4->IsDestinationAddress(dst, iif)) {
             return SwarmRoutingBase::RouteInput(p, header, idev, ucb, mcb, lcb, ecb);

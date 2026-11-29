@@ -51,7 +51,7 @@ Router::Router(NodeAddress self, const Config& config, swarm::core::IRng& rng,
                swarm::core::ITimerScheduler& timers)
     : self_(self), config_(config), rng_(rng), timers_(timers), table_(config.tableCapacity),
       forwarded_(config.duplicateListSize), deposited_(config.depositRecordSize),
-      retainPerPeriod_(std::exp(-config.decayRate)) {}
+      failedHops_(config.duplicateListSize), retainPerPeriod_(std::exp(-config.decayRate)) {}
 
 void Router::start() {
     started_ = true;
@@ -404,7 +404,11 @@ void Router::reportControlSent(PacketType type, bool broadcast) {
         observer_->onControlSent(static_cast<std::uint8_t>(type), broadcast, kPacketWireSize);
 }
 
-Decision Router::forward(PacketHeader header, NodeAddress arrival) {
+Decision Router::forward(PacketHeader header, NodeAddress arrival,
+                         const std::set<NodeAddress>* excluded) {
+    const auto skip = [&](NodeAddress n) {
+        return n == arrival || (excluded && excluded->count(n) != 0);
+    };
     // Fidelity "ch. 4: TTL": the packet may travel no further.
     if (header.ttl == 0) return Decision::drop();
     // Fidelity "ch. 4: unknown destination": data is held for a route
@@ -418,11 +422,11 @@ Decision Router::forward(PacketHeader header, NodeAddress arrival) {
     const auto entries = table_.entries(header.destination);
     double best = 0.0;
     for (const auto& e : entries) {
-        if (e.neighbor != arrival) best = std::max(best, e.value + config_.threshold);
+        if (!skip(e.neighbor)) best = std::max(best, e.value + config_.threshold);
     }
     std::vector<WeightedHop> candidates;
     for (const auto& e : entries) {
-        if (e.neighbor == arrival) continue;
+        if (skip(e.neighbor)) continue;
         candidates.push_back(
             {e.neighbor, std::pow((e.value + config_.threshold) / best, config_.sensitivity)});
     }
@@ -433,6 +437,7 @@ Decision Router::forward(PacketHeader header, NodeAddress arrival) {
         // maintainer decision 2026-11-24, #6), or, with the default-off
         // bounce, sent back on it (#4, 2026-11-10); the TTL bounds the loop.
         if (!config_.deadEndBounce || header.type != PacketType::Data) return Decision::drop();
+        if (excluded && excluded->count(arrival) != 0) return Decision::drop();
         next = arrival;
     } else {
         next = swarm::core::rouletteSelect(candidates, rng_);
@@ -543,14 +548,31 @@ Decision Router::onUndelivered(const PacketHeader& sent, NodeAddress arrival) {
     // carried nothing, so the resend leaves with the TTL the failed send had.
     PacketHeader again = sent;
     if (again.ttl < 255) again.ttl = static_cast<std::uint8_t>(again.ttl + 1);
-    // Fidelity "ch. 4: resend bound" (repo choice, #202): no counter; each
-    // failure removes a row, so a node resends a packet at most once per
-    // neighbour before the dead end drops it. A resend is not held.
+    // Fidelity "ch. 4: resend bound" (repo choice, #202): the neighbours that
+    // failed for this packet are recorded and never chosen for it again,
+    // even if their rows come back (CodeRabbit on #253). So a node resends a
+    // packet at most once per neighbour, then the dead end drops it. A
+    // resend is not held.
+    const std::set<NodeAddress>& failed = failedHops_.add(keyOf(again), sent.nextHop);
     if (!knows(again.destination)) return observed(again, Decision::drop());
     // The key is already recorded as forwarded to the failed neighbour;
     // forward() records the new next hop on it, so this resend is not a
     // duplicate of its own first send.
-    return observed(again, forward(again, arrival));
+    return observed(again, forward(again, arrival, &failed));
+}
+
+const std::set<NodeAddress>& FailedHops::add(const PacketKey& key, NodeAddress neighbor) {
+    auto it = failed_.find(key);
+    if (it == failed_.end()) {
+        if (failed_.size() >= capacity_) {
+            failed_.erase(order_.front());
+            order_.pop_front();
+        }
+        it = failed_.emplace(key, std::set<NodeAddress>{}).first;
+        order_.push_back(key);
+    }
+    it->second.insert(neighbor);
+    return it->second;
 }
 
 bool Router::setCell(NodeAddress dest, NodeAddress neighbor, double value) {

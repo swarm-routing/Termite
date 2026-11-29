@@ -81,6 +81,23 @@ private:
     std::deque<PacketKey> order_;
 };
 
+/// The neighbours each recent packet could not be delivered to (fidelity
+/// "ch. 4: resend bound", #202): a resend never picks one of them again.
+/// Bounded, oldest packet forgotten first (org rule 7; the duplicate list's
+/// size, the same span of recent packets).
+class FailedHops {
+public:
+    explicit FailedHops(std::size_t capacity) : capacity_(capacity < 1 ? 1 : capacity) {}
+    /// Records that `key` failed at `neighbor`; returns every neighbour it failed at.
+    const std::set<NodeAddress>& add(const PacketKey& key, NodeAddress neighbor);
+    std::size_t size() const { return failed_.size(); }
+
+private:
+    std::size_t capacity_;
+    std::map<PacketKey, std::set<NodeAddress>> failed_;
+    std::deque<PacketKey> order_;
+};
+
 class ForwardedList {
 public:
     using Key = PacketKey;
@@ -211,7 +228,8 @@ private:
 
     /// Eq. 4.3 towards header.destination, never back on `arrival`. Data for
     /// an unknown destination is held; control for one is dropped.
-    Decision forward(PacketHeader header, NodeAddress arrival);
+    Decision forward(PacketHeader header, NodeAddress arrival,
+                     const std::set<NodeAddress>* excluded = nullptr);
     /// Holds data for an unknown destination and starts its route request.
     Decision hold(const PacketHeader& header, NodeAddress arrival);
     /// The RREQs of a new request for `destination` (Table 4.1: two walks).
@@ -270,6 +288,7 @@ private:
     std::set<NodeAddress> neighbors_;
     ForwardedList forwarded_;
     DepositRecord deposited_;
+    FailedHops failedHops_;
     std::uint32_t nextMessageId_ = 0;
     double retainPerPeriod_;
     swarm::core::IRouterObserver* observer_ = nullptr;

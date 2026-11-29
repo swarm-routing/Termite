@@ -47,10 +47,12 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace ns3;
@@ -368,6 +370,7 @@ public:
     std::vector<uint32_t> actionNodes;  ///< the node of each decision
     // The base's trace sources, when the run connected them (#41).
     uint32_t routeAdded = 0;
+    std::set<Ipv4Address> routeRemovedVia;  ///< next hops of removed pheromone cells
     uint32_t dataDecisions = 0;
     uint32_t stateSizes = 0;
     uint32_t controlEvents = 0;      ///< ControlTx and ControlRx events
@@ -441,8 +444,12 @@ private:
         }
     }
 
-    void RouteChanged(Ipv4Address, Ipv4Address, bool added) {
-        if (added) ++routeAdded;
+    void RouteChanged(Ipv4Address, Ipv4Address next, bool added) {
+        if (added) {
+            ++routeAdded;
+        } else {
+            routeRemovedVia.insert(next);
+        }
     }
     void DataDecision(Ipv4Address, swarm::core::RouteAction) { ++dataDecisions; }
     void StateSize(uint32_t, uint32_t) { ++stateSizes; }
@@ -1011,13 +1018,61 @@ private:
     }
 };
 
+/// A data frame a node put on the air: (node, source, message ID, next hop).
+using SentKey = std::tuple<uint32_t, Ipv4Address, uint32_t, Ipv4Address>;
+
+/// Ipv4L3Protocol "Tx" of node `node`: the data frames it sends, by the
+/// core's header (Termite's own control packets left out).
+void RecordDataTx(std::set<SentKey>* sent, uint32_t node, Ptr<const Packet> p, Ptr<Ipv4>,
+                  uint32_t iface) {
+    if (iface == 0) return;
+    Ptr<Packet> q = p->Copy();
+    Ipv4Header ip;
+    q->RemoveHeader(ip);
+    UdpHeader udp;
+    if (ip.GetProtocol() != 17 || !q->PeekHeader(udp)) return;
+    constexpr uint16_t port = ns3::termite::RoutingProtocol::kTermitePort;
+    if (udp.GetSourcePort() == port && udp.GetDestinationPort() == port) return;
+    const auto h = ns3::termite::ReadPacketHeader(q, kUdp);
+    if (!h || h->type != PacketType::Data) return;
+    sent->insert({node, ToIpv4Address(h->source), h->messageId, ToIpv4Address(h->nextHop)});
+}
+
+/// The resends in a Data trace: a node's first Unicast decision on a packet
+/// (source, ID) went to `failed`, and a later Unicast decision of the same
+/// node on the same packet went elsewhere. Returns them as (node, source,
+/// ID, new next hop).
+std::set<SentKey> Resends(const std::vector<std::string>& trace, Ipv4Address failed) {
+    std::map<std::tuple<uint32_t, Ipv4Address, uint32_t>, Ipv4Address> first;
+    std::set<SentKey> out;
+    for (const auto& line : trace) {
+        std::istringstream in(line);
+        std::string time, node, src, id, action, next;
+        in >> time >> node >> src >> id >> action >> next;
+        if (action != "action=1") continue;  // RouteAction::Unicast
+        const uint32_t n = static_cast<uint32_t>(std::stoul(node.substr(1)));
+        const Ipv4Address s(src.substr(4).c_str());
+        const uint32_t k = static_cast<uint32_t>(std::stoul(id.substr(3)));
+        const Ipv4Address to(next.substr(5).c_str());
+        const auto key = std::make_tuple(n, s, k);
+        const auto it = first.find(key);
+        if (it == first.end()) {
+            first.emplace(key, to);
+        } else if (it->second == failed && to != failed) {
+            out.insert({n, s, k, to});
+        }
+    }
+    return out;
+}
+
 /// A real link break (#202, and #99's gap), on the diamond 0 - {1, 2} - 3
 /// with data both ways. Node 2 starts out of range, so every packet goes
 /// through 1; 2 joins at 3 s and sends one packet to each end at 3.5 s (it
 /// overhears the flows at once, so its table is not empty and it sends no
 /// hello: the ends would not hear of it otherwise); 1 leaves at 4 s. A
 /// packet the MAC could not deliver to 1 is resent through 2 ([R05] §4.3.4),
-/// so none is lost to the break.
+/// so none is lost to the break: the same packet (node, source, ID) is
+/// decided once to 1 and again to 2, and the frame to 2 goes on the air.
 class LinkBreakTestCase : public TestCase {
 public:
     LinkBreakTestCase()
@@ -1025,30 +1080,79 @@ public:
 
 private:
     void DoRun() override {
-        Net n({{0, 0, 0}, {150, 100, 0}, {150, -5000, 0}, {300, 0, 0}}, 1);
+        Net n({{0, 0, 0}, {150, 100, 0}, {150, -5000, 0}, {300, 0, 0}}, 1, "10.1.1.0", "0.0.0.1",
+              true);
         n.Send(1.0, 0.1, 40, 0, n.Addr(3));
         n.Send(1.05, 0.1, 40, 3, n.Addr(0));
         n.Move(3.0, 2, {150, -100, 0});
         n.Send(3.5, 0.1, 1, 2, n.Addr(0));
         n.Send(3.6, 0.1, 1, 2, n.Addr(3));
         n.Move(4.0, 1, {150, 5000, 0});
+        std::set<SentKey> sent;
+        for (uint32_t i : {0u, 3u})
+            n.L3(i)->TraceConnectWithoutContext("Tx", MakeBoundCallback(&RecordDataTx, &sent, i));
+        bool hadRoute = false;
+        Simulator::Schedule(Seconds(3.9), [&] {
+            hadRoute = n.Proto(0)->Pheromone(n.Addr(3), n.Addr(1)) > 0.0 &&
+                       n.Proto(3)->Pheromone(n.Addr(0), n.Addr(1)) > 0.0;
+        });
         bool lost = false;
         Simulator::Schedule(Seconds(5.5), [&] {
             lost = n.Proto(0)->Pheromone(n.Addr(3), n.Addr(1)) == 0.0 ||
                    n.Proto(3)->Pheromone(n.Addr(0), n.Addr(1)) == 0.0;
         });
         n.Run(6.0);
-        uint32_t resent = 0;
-        for (const auto& line : n.trace) {
-            if (line.find(" n0 ") == std::string::npos && line.find(" n3 ") == std::string::npos)
-                continue;
-            if (line.find("next=10.1.1.3") != std::string::npos) ++resent;
+        const auto resends = Resends(n.trace, n.Addr(1));
+        bool onAir = !resends.empty();
+        for (const auto& r : resends) {
+            NS_TEST_EXPECT_MSG_EQ(std::get<3>(r), n.Addr(2), "resent through node 2");
+            onAir = onAir && sent.count(r) != 0;
         }
+        NS_TEST_EXPECT_MSG_EQ(hadRoute, true, "both ends routed through node 1 before the break");
         NS_TEST_EXPECT_MSG_EQ(lost, true, "an end that tried node 1 lost its row");
-        NS_TEST_EXPECT_MSG_GT(resent, 0u, "the ends sent through node 2");
+        NS_TEST_EXPECT_MSG_EQ(n.routeRemovedVia.count(n.Addr(1)), 1u,
+                              "RouteChanged reported the removal of cells through node 1");
+        NS_TEST_EXPECT_MSG_GT(resends.size(), 0u, "a packet decided to 1 was decided again");
+        NS_TEST_EXPECT_MSG_EQ(onAir, true, "every resend went on the air to node 2");
         // 40 from the other end and 1 from node 2, each.
         NS_TEST_EXPECT_MSG_EQ(n.received[3], 41u, "every packet to 3 delivered");
         NS_TEST_EXPECT_MSG_EQ(n.received[0], 41u, "every packet to 0 delivered");
+    }
+};
+
+/// A resend from a node that learnt its routes only from data (CodeRabbit on
+/// #253): node 0 joins a busy neighbourhood and overhears the data of 1, 2
+/// and 3, so its table fills before its next hello and it receives no control
+/// packet at all. It sends to 1; when 1 leaves, the frame the MAC gave up on
+/// is resent to 2 and goes on the air.
+class ResendFromDataOnlyTestCase : public TestCase {
+public:
+    ResendFromDataOnlyTestCase()
+        : TestCase("adapter: a node that heard only data resends on another neighbour") {}
+
+private:
+    void DoRun() override {
+        Net n({{-5000, 0, 0}, {150, 100, 0}, {150, -100, 0}, {300, 0, 0}}, 1);
+        for (uint32_t i : {1u, 2u}) {
+            n.Send(1.0 + 0.01 * i, 0.03, 160, i, n.Addr(3));
+            n.Send(1.02 + 0.01 * i, 0.03, 160, 3, n.Addr(i));
+        }
+        n.Move(3.0, 0, {0, 0, 0});
+        n.Send(3.5, 0.1, 10, 0, n.Addr(1));
+        n.Move(4.0, 1, {150, 5000, 0});
+        std::set<SentKey> sent;
+        n.L3(0)->TraceConnectWithoutContext("Tx", MakeBoundCallback(&RecordDataTx, &sent, 0u));
+        n.Run(5.5);
+        const auto resends = Resends(n.trace, n.Addr(1));
+        uint32_t fromZero = 0;
+        bool onAir = true;
+        for (const auto& r : resends) {
+            if (std::get<0>(r) != 0) continue;
+            ++fromZero;
+            onAir = onAir && sent.count(r) != 0;
+        }
+        NS_TEST_EXPECT_MSG_GT(fromZero, 0u, "node 0 decided a packet to 1 again, to 2");
+        NS_TEST_EXPECT_MSG_EQ(onAir, true, "and it went on the air");
     }
 };
 
@@ -1213,6 +1317,7 @@ public:
         AddTestCase(new HelloRestartTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ControlFuzzTestCase, TestCase::Duration::QUICK);
         AddTestCase(new LinkBreakTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new ResendFromDataOnlyTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ControlLookalikeTestCase, TestCase::Duration::QUICK);
         AddTestCase(new OverhearTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ObserverTestCase, TestCase::Duration::QUICK);

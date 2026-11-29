@@ -40,6 +40,23 @@ void TestUndeliveredResend(Checker& c) {
     c.check(last.action == RouteAction::Drop, "no neighbour left: dropped, not held");
     c.check(h.router.held() == 0 && !h.router.requesting(9), "a resend starts no request");
 
+    // A failed neighbour stays excluded for the packet even when its row
+    // comes back (CodeRabbit on #253): with neighbours a and b, the packet
+    // fails at a, then at b, and a's row has returned in between.
+    Harness back(0);
+    for (NodeAddress n : {1, 2}) {
+        back.router.onReceive(dataFrame(n, 0, n, 0, 1));
+        back.router.onReceive(dataFrame(9, 0, n, 0, 30 + static_cast<std::uint32_t>(n)));
+    }
+    const Decision out = back.router.originate(9);
+    const NodeAddress a = out.nextHop;
+    const Decision toB = back.router.onUndelivered(*out.message, kInvalidAddress);
+    c.check(toB.action == RouteAction::Unicast && toB.nextHop != a, "resent to b");
+    back.router.onReceive(dataFrame(a, 0, a, 0, 2));  // a is heard again: its row returns
+    c.check(back.router.table().contains(9, a), "a's row is back");
+    c.check(back.router.onUndelivered(*toB.message, kInvalidAddress).action == RouteAction::Drop,
+            "failed at b too: not back to a, which failed for this packet");
+
     // A relay never resends on the link the packet arrived on.
     Harness r(0);
     for (NodeAddress n : {1, 2}) {
