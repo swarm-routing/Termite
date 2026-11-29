@@ -36,9 +36,25 @@ swarm-core v2.2.0 (`swarm-core-2.2.0.tar.gz`, SHA256 in `swarm-core.lock`),
 a program that calls both on run-time values:
 
 ```bash
-# p.cc: volatile double r = 0.4, s = 22.33, t = 0x1.624dd2f1a9fbfp-2;
-#       print det::pow(r, s), std::pow(r, s), det::exp(-t), std::exp(-t)
-g++ -std=c++23 -I swarm-core/core p.cc swarm-core/core/swarm-det-math.cc && ./a.out
+# swarm-core v2.2.0, from the release asset swarm-core.lock names
+curl -fsSL -O https://github.com/swarm-routing/swarm-core/releases/download/v2.2.0/swarm-core-2.2.0.tar.gz
+echo "f71ca2fe95fa285e36525bca461d1f510b8b4307b39ec6b0c4a684fb77859431  swarm-core-2.2.0.tar.gz" | sha256sum -c -
+tar xzf swarm-core-2.2.0.tar.gz
+
+cat > p.cc <<'EOF'
+#include "swarm-det-math.h"
+#include <cmath>
+#include <cstdio>
+int main() {
+    // volatile: the compiler would fold constant std:: calls with its own maths
+    const volatile double r = 0.4, s = 22.33, t = 0x1.624dd2f1a9fbfp-2;
+    std::printf("pow(0.4, 22.33): det %.17g libm %.17g\n", swarm::core::det::pow(r, s),
+                std::pow(r, s));
+    std::printf("exp(-0.346):     det %.17g libm %.17g\n", swarm::core::det::exp(-t),
+                std::exp(-t));
+}
+EOF
+g++ -std=c++23 -I swarm-core/core p.cc swarm-core/core/swarm-det-math.cc -o p && ./p
 ```
 
 - Release / commit: Termite `eb5d620` (calls at `core/termite-router.cc:54` and `:431`); swarm-core v2.2.0.
