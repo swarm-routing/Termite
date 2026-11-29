@@ -128,6 +128,8 @@ private:
     void Overhear(Ptr<NetDevice> device, Ptr<const Packet> frame, uint16_t protocol,
                   const Address& from, const Address& to, NetDevice::PacketType type);
 
+    /// Attribute DeterministicMath: core::Config::deterministicMath (#259).
+    bool m_deterministicMath = false;
     std::unique_ptr<Output> m_output;  // declared before the router: outlives it
     std::unique_ptr<core::Router> m_router;
     TracedCallback<Ipv4Address, uint32_t, uint8_t, Ipv4Address> m_dataTrace;

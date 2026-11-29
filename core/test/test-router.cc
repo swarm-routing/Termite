@@ -4,6 +4,8 @@
 // One router against the rows of docs/fidelity.md it implements.
 #include "termite-core-tests.h"
 
+#include "swarm-det-math.h"
+
 #include <cmath>
 
 namespace termite::core::test {
@@ -270,6 +272,53 @@ void TestPeriodicDecay(Checker& c) {
             "decayed columns go, a neighbour's once its row has gone");
     c.check(h.router.knows(2), "the live column stays");
     c.check(h.events.pending() == 1, "exactly one decay tick pending");
+}
+
+/// Fidelity "ch. 4: deterministic math" (#259): off by default; on routes eq.
+/// 4.2's factor and eq. 4.3's weights through swarm-core's det::exp and
+/// det::pow, the same maths to the last bit or two.
+void TestDeterministicMath(Checker& c) {
+    c.check(!Config{}.deterministicMath, "default off");
+
+    // Decay: after one period a cell is value * e^(-τ), with either function.
+    for (const bool det : {false, true}) {
+        Config cfg;
+        cfg.deterministicMath = det;
+        Harness h(0, cfg);
+        std::uint32_t id = 1;
+        hear(h.router, 2, 2, 10, id);
+        hear(h.router, 5, 1, 1, id);
+        h.router.start();
+        h.events.runUntil(1.0);
+        const double want = det ? 2.0 * swarm::core::det::exp(-0.105) : 2.0 * std::exp(-0.105);
+        c.check(h.router.table().get(5, 1) == want,
+                det ? "on: the decay factor is det::exp" : "off: the decay factor is std::exp");
+    }
+
+    // Forwarding: eq. 4.3 at F = 10, K = 2 keeps its distribution, one draw
+    // per decision, and a seed gives the same hops twice.
+    auto run = [&](bool det, int n) {
+        Config cfg;
+        cfg.sensitivity = 10.0;
+        cfg.threshold = 2.0;
+        cfg.deterministicMath = det;
+        Harness h(0, cfg, 43);
+        std::uint32_t id = 1;
+        hear(h.router, 9, 1, 2, id);
+        hear(h.router, 9, 2, 1, id);
+        hear(h.router, 3, 3, 1, id);
+        std::vector<NodeAddress> hops;
+        for (int i = 0; i < n; ++i)
+            hops.push_back(h.router.onReceive(dataFrame(7, 9, 3, 0, 200000 + i)).nextHop);
+        return hops;
+    };
+    const int n = 20000;
+    const auto a = run(true, n);
+    c.check(a == run(true, n), "on: the same seed gives the same hops");
+    int viaTwo = 0;
+    for (const NodeAddress hop : a) viaTwo += hop == 2 ? 1 : 0;
+    const double expected = 1.0 / (1.0 + std::pow(5.0 / 4.0, 10.0));
+    c.check(std::fabs(viaTwo / double(n) - expected) < 0.02, "on: K enters as (P + K)^F");
 }
 
 void TestLinkLost(Checker& c) {

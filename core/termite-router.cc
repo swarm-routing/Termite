@@ -6,6 +6,7 @@
 // periodic decay (eq. 4.2). Each rule names its docs/fidelity.md row.
 #include "termite-router.h"
 
+#include "swarm-det-math.h"
 #include "swarm-selection.h"
 
 #include <algorithm>
@@ -51,7 +52,8 @@ Router::Router(NodeAddress self, const Config& config, swarm::core::IRng& rng,
                swarm::core::ITimerScheduler& timers)
     : self_(self), config_(config), rng_(rng), timers_(timers), table_(config.tableCapacity),
       forwarded_(config.duplicateListSize), deposited_(config.depositRecordSize),
-      failedHops_(config.duplicateListSize), retainPerPeriod_(std::exp(-config.decayRate)) {}
+      failedHops_(config.duplicateListSize), retainPerPeriod_(config.deterministicMath ? swarm::core::det::exp(-config.decayRate)
+                                                : std::exp(-config.decayRate)) {}
 
 void Router::start() {
     started_ = true;
@@ -427,8 +429,10 @@ Decision Router::forward(PacketHeader header, NodeAddress arrival,
     std::vector<WeightedHop> candidates;
     for (const auto& e : entries) {
         if (skip(e.neighbor)) continue;
-        candidates.push_back(
-            {e.neighbor, std::pow((e.value + config_.threshold) / best, config_.sensitivity)});
+        const double ratio = (e.value + config_.threshold) / best;
+        candidates.push_back({e.neighbor, config_.deterministicMath
+                                              ? swarm::core::det::pow(ratio, config_.sensitivity)
+                                              : std::pow(ratio, config_.sensitivity)});
     }
     NodeAddress next = kInvalidAddress;
     if (candidates.empty()) {
