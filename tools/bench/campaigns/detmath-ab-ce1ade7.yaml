@@ -1,0 +1,29 @@
+# A/B of the default-off DeterministicMath switch (#262, ce1ade7) for #259:
+# one source_sha, arm `libm` (the default) against arm `detmath`
+# (--ns3::termite::RoutingProtocol::DeterministicMath=true), in smoke.yaml's two
+# families, 20 paired seeds. Expected: little or no difference (1-ULP changes).
+# The defaults stay untouched; the maintainer decides from these verdicts.
+generation: detmath-ab-ce1ade7
+ref: main
+repo: swarm-routing/Termite
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+control: libm
+rolling_image: true
+image: ghcr.io/swarm-routing/ns3-dev:latest-optimized
+source_sha: ce1ade7ed18b31b8d7e0904c80347a9854e68bd6
+pins:
+  libm: {source_sha: ce1ade7ed18b31b8d7e0904c80347a9854e68bd6}
+  detmath: {source_sha: ce1ade7ed18b31b8d7e0904c80347a9854e68bd6}
+
+arms:
+  libm: ""
+  detmath: "--ns3::termite::RoutingProtocol::DeterministicMath=true"
+
+cells:
+  grid-rwp: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=30 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --firstRun=1 --runs=20 --protocols=termite"}}
+  static-mesh: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=300 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --firstRun=1 --runs=20 --protocols=termite"}}
+
+jobs:
+  - {arms: [libm, detmath], cells: "*"}
