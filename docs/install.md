@@ -92,8 +92,11 @@ Older releases (3.42 and newer) run only on demand, through the workflow's
 - **Optional tools**: the `latest-sanitized` image (ASan + UBSan, what the
   second CI leg uses; about 6 GB more), a checkout of swarm-routing/ns3-tools
   for the `routing-compare` harness arm (`docs/development.md`, "Run").
-- **Install**: the build and test run `make test` does, or by hand
-  (the commands of CI's `ci` job, `reusable-ns3-ci.yml`):
+- **Install**: either `make test` (it runs `core-test` first, so it also needs
+  host CMake and a C++23 compiler, and `VCPKG_ROOT` set to a vcpkg checkout or
+  `SWARM_CORE_DIR` set to a swarm-core checkout's `core/`; it then runs the
+  Docker build below), or by hand, with Docker and Git only (the commands of
+  CI's `ci` job, `reusable-ns3-ci.yml`):
 
 ```bash
 git clone https://github.com/swarm-routing/Termite.git
