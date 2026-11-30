@@ -19,13 +19,14 @@ WARN_IF_UNDOCUMENTED   = YES
 WARN_NO_PARAMDOC       = NO
 WARN_AS_ERROR          = NO
 WARN_LOGFILE           = build/api/warnings.log
-INPUT                  = README.md \
+INPUT                  = docs/api/mainpage.md \
                          core \
-                         ns3
+                         ns3/model \
+                         ns3/helper
 FILE_PATTERNS          = *.h *.hpp
 RECURSIVE              = YES
 EXCLUDE_PATTERNS       = */test/* */tests/* */examples/* */build/*
-USE_MDFILE_AS_MAINPAGE = README.md
+USE_MDFILE_AS_MAINPAGE = docs/api/mainpage.md
 SOURCE_BROWSER         = YES
 GENERATE_HTML          = YES
 HTML_OUTPUT            = html
