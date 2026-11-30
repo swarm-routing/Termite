@@ -1,35 +1,30 @@
 # Install Termite
 
-<!--
-The org's skeleton for docs/install.md (swarm-routing/.github#881, #884), an
-org-sync seed for every C++ repository: written once, then the repository's
-own. Fill every section from what actually works today (the commands CI
-runs, the release assets, the vcpkg port); never invent a command or a
-version. A section with nothing to say for this repository keeps one sentence
-saying so (an ns-3 module has no vcpkg port until the registry's `ns3` port
-lands; a core-only repository supports no simulator). The "Known simulator
-bugs" block is org-managed: generated from swarm-routing/sim-tools
-docs/ns3-bugs.md by swarm-routing/.github cmd/ns3-bugs where the repository
-builds on ns-3 (else one line that it does not apply), and refreshed by
-org-bot's org-sync PRs; never edit it here. Delete this comment.
--->
-
-What a user installs from this repository (the C++ library, the ns-3 module,
-the tools) and which of the sections below applies to which part.
+Termite has two installable parts: `core/`, the simulator-free C++23 library
+(CMake package `termite-core`, imported target `termite::core`), and the ns-3
+contrib module `termite` in `ns3/`, which compiles `core/` inside ns-3. Each
+section below says which part it covers. The commands are the ones CI runs
+(`core.yml` for `core/`, the `ci` job of `ns3.yml` for the module); where this
+page says a command was run by hand, it was run on Ubuntu 24.04.
 
 ## Supported platforms
 
 | Part | Platform | Compiler, C++ standard | CMake | Simulator |
 |------|----------|------------------------|-------|-----------|
-| `core/` | Linux x64 (Ubuntu 24.04, as CI) | GCC 13 / Clang 18, C++20 | 3.28 | none |
-| ns-3 module | Linux x64 | as the ns-3 release | as the ns-3 release | ns-3.48, ns-3.49 |
+| `core/` | Linux x64 (Ubuntu 24.04, as CI) | GCC 13 / Clang 18, C++23 | 3.20 or newer (CI: 3.28) | none |
+| ns-3 module | Linux x64, inside the `ns3-dev` container image | GCC 13.3, C++23 (the image's) | 3.28 (the image's) | ns-3 3.49 |
 
 ## Linux through vcpkg (manifest mode)
 
-The C++ core is published as a port in the org's registry,
-[swarm-routing/vcpkg-registry](https://github.com/swarm-routing/vcpkg-registry);
-every release opens its port PR (`vcpkg-ports` of the release workflow).
-Install vcpkg once:
+Termite v0.1.0 shipped without a vcpkg port (swarm-routing/.github#881), so
+`vcpkg install termite-core` does not exist yet; the port lands with v0.2.0
+and this section then gets its `vcpkg.json` and registry entry. Until then
+vcpkg supplies only what `core/` depends on: **swarm-core**, from the org's
+registry [swarm-routing/vcpkg-registry](https://github.com/swarm-routing/vcpkg-registry),
+and you build and install `core/` from this repository's source.
+
+Install vcpkg once (CI pins the commit that `vcpkg-configuration.json` names
+as the builtin baseline):
 
 ```bash
 git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
@@ -37,86 +32,86 @@ git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
 export VCPKG_ROOT="$HOME/vcpkg"
 ```
 
-Then, in your project, declare the dependency. `vcpkg.json`:
-
-```json
-{
-  "name": "my-simulation",
-  "version": "0.1.0",
-  "dependencies": ["<port>"]
-}
-```
-
-`vcpkg-configuration.json` takes the port from the org's registry and
-vcpkg's helper ports from the builtin one; each `baseline` is a commit of
-that registry (`git -C "$VCPKG_ROOT" rev-parse HEAD` for the builtin one,
-the registry's `main` for ours):
-
-```json
-{
-  "default-registry": {
-    "kind": "builtin",
-    "baseline": "<vcpkg commit>"
-  },
-  "registries": [
-    {
-      "kind": "git",
-      "repository": "https://github.com/swarm-routing/vcpkg-registry",
-      "baseline": "<vcpkg-registry commit>",
-      "packages": ["swarm-core", "<port>"]
-    }
-  ]
-}
-```
-
-`CMakeLists.txt`:
-
-```cmake
-cmake_minimum_required(VERSION 3.28)
-project(my-simulation CXX)
-set(CMAKE_CXX_STANDARD 20)
-find_package(<port> CONFIG REQUIRED)
-add_executable(my-simulation main.cc)
-target_link_libraries(my-simulation PRIVATE <imported target>)
-```
-
-Configure with the vcpkg toolchain, which installs the manifest's ports
-first:
+Get the source (`vcpkg.json` and `vcpkg-configuration.json` at the repository
+root already pin swarm-core's version and the registry baseline) and install
+the CMake package, as `core.yml`'s package step does:
 
 ```bash
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
-cmake --build build -j
+git clone https://github.com/swarm-routing/Termite.git
+cd Termite
+prefix="$PWD/build/prefix"
+installed="$PWD/build/vcpkg_installed"
+cmake -S core -B build/pkg -DCMAKE_BUILD_TYPE=Release -DTERMITE_CORE_INSTALL=ON -DTERMITE_CORE_TESTS=OFF \
+  -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_INSTALLED_DIR="$installed"
+cmake --build build/pkg -j "$(nproc)"
+cmake --install build/pkg --prefix "$prefix"
 ```
 
-A minimal `main.cc` that uses the library, and what it prints.
+The install holds `lib/libtermite_core.a`, `include/termite-core/` and
+`lib/cmake/termite-core/`. Use it from your own CMake project; the package
+finds swarm-core through its own `find_dependency`, so both prefixes go on
+`CMAKE_PREFIX_PATH`:
+
+```cmake
+cmake_minimum_required(VERSION 3.20)
+project(my-simulation CXX)
+set(CMAKE_CXX_STANDARD 23)
+find_package(termite-core CONFIG REQUIRED)
+add_executable(my-simulation main.cc)
+target_link_libraries(my-simulation PRIVATE termite::core)
+```
+
+```bash
+cmake -S . -B build -DCMAKE_PREFIX_PATH="$prefix;$installed/x64-linux"
+cmake --build build
+```
+
+`core/test/consumer-package/` is a complete consumer; its `consumer.cc`
+includes `termite-router.h` and prints `consumer: ok`. The check that
+`core/` builds and its tests pass, without installing:
+
+```bash
+make core-test VCPKG_ROOT="$VCPKG_ROOT"
+```
 
 ## ns-3
 
-One subsection per ns-3 release this repository supports (the releases its
-CI builds on), newest first. Each is a complete example install.
+The module builds on one ns-3 release: the one in the `ns3-dev` image that
+`ns3.yml` uses (`ns3-versions: ["latest"]`, ns-3 3.49 today; `docs/development.md`).
+Older releases (3.42 and newer) run only on demand, through the workflow's
+`ns3-versions` dispatch input. Termite v0.1.0 does not ship a working module
+(its release notes say so); build from `main`.
 
 ### ns-3.49
 
-- **Required tools**: the compiler and CMake above, Python 3, Git, Ninja or
-  Make; what ns-3 itself requires for the modules this one depends on.
-- **Optional tools**: the `ns3-dev` container image (everything preinstalled),
-  `ccache`, `gdb`, NetAnim, Python bindings; what each adds.
-- **Install**: the commands, from a clean machine to a run of the module's
-  example, with the ns-3 release tag and this repository's release tag:
+- **Required tools**: Docker (about 4 GB free for the debug image) and Git.
+  Everything else (ns-3 3.49, GCC 13.3, CMake 3.28; `docs/development.md`) is in the
+  image `ghcr.io/swarm-routing/ns3-dev:latest-debug`. The module also needs the
+  ns-3 module `swarm-core` from swarm-routing/swarm-adapter-ns3, at the tag
+  `dependencies:` of `.github/workflows/ns3.yml` names.
+- **Optional tools**: the `latest-sanitized` image (ASan + UBSan, what the
+  second CI leg uses; about 6 GB more), a checkout of swarm-routing/ns3-tools
+  for the `routing-compare` harness arm (`docs/development.md`, "Run").
+- **Install**: either `make test` (it runs `core-test` first, so it also needs
+  host CMake and a C++23 compiler, and `VCPKG_ROOT` set to a vcpkg checkout or
+  `SWARM_CORE_DIR` set to a swarm-core checkout's `core/`; it then runs the
+  Docker build below), or by hand, with Docker and Git only (the commands of
+  CI's `ci` job, `reusable-ns3-ci.yml`):
 
 ```bash
-git clone --branch ns-3.49 --depth 1 https://gitlab.com/nsnam/ns-3-dev.git ns-3
-git clone --branch v<version> --depth 1 https://github.com/swarm-routing/Termite.git ns-3/contrib/termite
-cd ns-3
-./ns3 configure --enable-examples --enable-tests
-./ns3 build
-./test.py --suite=termite
+git clone https://github.com/swarm-routing/Termite.git
+tag="$(sed -n 's#.*swarm-core=swarm-routing/swarm-adapter-ns3@\(v[^[:space:]]*\).*#\1#p' Termite/.github/workflows/ns3.yml | head -1)"
+git clone --branch "$tag" https://github.com/swarm-routing/swarm-adapter-ns3.git
+docker run --rm -v "$PWD/Termite:/src/termite:ro" -v "$PWD/swarm-adapter-ns3:/src/swarm-adapter-ns3:ro" \
+    ghcr.io/swarm-routing/ns3-dev:latest-debug \
+    ns3-build-contrib --strict-warnings --quality-modules termite --test \
+    swarm-core=/src/swarm-adapter-ns3 termite=/src/termite/ns3
 ```
 
-- **Or the container**: `docker run --rm -it ghcr.io/swarm-routing/ns3-dev:3.49`
-  and the commands that build this module in it.
-- **Known bugs on this release**: the IDs from the table below that affect it,
-  and what this repository does about each.
+  This builds the module, then runs `test.py -s termite`. The example
+  `ns3/examples/termite-grid.cc` (a 4 x 4 grid that delivers) is the program
+  CI's determinism gate runs, as `termite-grid --seed=1`.
+- **Known bugs on this release**: see the register below.
 
 ## OMNeT++
 
@@ -149,5 +144,16 @@ Fixed upstream, but present in an older ns-3 release you may still pin:
 
 ## Troubleshooting
 
-The failures people meet installing this repository (a missing port, a
-baseline without the version, an ns-3 configure error) and their fixes.
+- **`vcpkg install termite-core` finds no port**: there is none until v0.2.0;
+  build `core/` from source as above.
+- **`find_package(termite-core)` cannot find swarm-core**: put the vcpkg
+  install prefix (`$installed/x64-linux`) on `CMAKE_PREFIX_PATH` beside the
+  prefix you installed `core/` to.
+- **vcpkg fails to resolve `swarm-core`**: keep the repository's
+  `vcpkg.json` and `vcpkg-configuration.json` together; the baseline in the
+  second names the registry commit that holds the version the first pins.
+  Do not bump either by hand (`AGENTS.md`).
+- **`C++23` errors**: GCC 13 or Clang 17+ is needed; Ubuntu 24.04's `g++` is GCC 13.3.
+- **`ns3-build-contrib` cannot find `swarm-core`**: the `swarm-core=` checkout
+  must be at the tag `ns3.yml` names; `make test` clones it there and warns
+  when an existing checkout is at another tag.
