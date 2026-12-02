@@ -18,10 +18,8 @@
 # One arm, run on the image #5 fixes (3.48-optimized-fb7596b, by digest). A
 # cell checks out source_sha and reads the fixture from it, so source_sha must
 # carry both the Sensitivity attribute (#274) and
-# tools/bench/fixtures/termite-anchor.flows: the commit on main that merges
-# this plan. It is left out here and set to that commit, with `generation`
-# renamed after it, in a one-line PR before the first dispatch (`dispatch`
-# refuses a plan without it). The verdicts are
+# tools/bench/fixtures/termite-anchor.flows: 3cc806f, the commit on main that
+# merged this plan (#278), with `generation` named after it. The verdicts are
 # #5's rule (highest speed minus lowest, Welch 95 % CI, PDR and data hops),
 # read from the collected cells with ns3-tools' readers, never by hand.
 #
@@ -29,8 +27,9 @@
 #   C="python3 ../ns3-tools/python/ns3_tool/campaign.py"
 #   $C plan $P
 #   $C dispatch $P --cap 4      # on the maintainer's word only
-generation: anchor-miss
+generation: anchor-miss-3cc806f
 ref: main
+source_sha: 3cc806f7c6d101fbf3a69b5504f3946ae2b56a94
 repo: swarm-routing/Termite
 workflow: benchmark-cell.yml
 program: routing-compare
