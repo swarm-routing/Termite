@@ -1,0 +1,51 @@
+# #59: stage 1 of the anchor-miss runs pre-registered on #5
+# (https://github.com/swarm-routing/Termite/issues/5#issuecomment-6757193490,
+# accepted 2026-11-10; S-F10 added 2026-11-24,
+# https://github.com/swarm-routing/Termite/issues/5#issuecomment-7142498594),
+# on this repository's arm. The cells, seeds and deviations are recorded on #59
+# before any dispatch
+# (https://github.com/swarm-routing/Termite/issues/59#issuecomment-7348563190).
+# The maintainer's word starts the dispatch; nothing here dispatches by itself.
+#
+#   S      fixed speeds 25, 50, 125, 250 m/s (--speedMin = --speed), termite and
+#          aodv, seeds 1..25 in blocks of 5 (one block of the 250 m/s cell took
+#          ~43 min per seed on one core with both arms)
+#   P      v2.5.0's 1 and 20 m/s lines verbatim (speedMin default 1), termite,
+#          seeds 1..30 in one job
+#   S-F10  S's 25 and 250 m/s cells with Sensitivity = 10 (#100), termite,
+#          seeds 1..25 in one job
+#
+# One arm, run on the image #5 fixes (3.48-optimized-fb7596b, by digest) at
+# the commit that carries the Sensitivity attribute (#274). The verdicts are
+# #5's rule (highest speed minus lowest, Welch 95 % CI, PDR and data hops),
+# read from the collected cells with ns3-tools' readers, never by hand.
+#
+#   P=tools/bench/campaigns/anchor-miss.yaml
+#   C="python3 ../ns3-tools/python/ns3_tool/campaign.py"
+#   $C plan $P
+#   $C dispatch $P --cap 4      # on the maintainer's word only
+generation: anchor-miss-5bf1209
+ref: main
+repo: swarm-routing/Termite
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+control: termite
+source_sha: 5bf1209eec81a027ecd2e62adeb56fab73db5b17
+image: ghcr.io/swarm-routing/ns3-dev@sha256:5585a93c5cea1980592539e2d26a4e111e0ff4b0cc63b3dfd6ea5de459d80d3f
+
+arms:
+  termite: ""
+
+cells:
+  s25: {workflow: benchmark-cell.yml, blocks: [1, 6, 11, 16, 21], inputs: {harness: routing-compare, args: "--scenario=paper --runs=5 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=25 --speedMin=25 --protocols=termite,aodv"}}
+  s50: {workflow: benchmark-cell.yml, blocks: [1, 6, 11, 16, 21], inputs: {harness: routing-compare, args: "--scenario=paper --runs=5 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=50 --speedMin=50 --protocols=termite,aodv"}}
+  s125: {workflow: benchmark-cell.yml, blocks: [1, 6, 11, 16, 21], inputs: {harness: routing-compare, args: "--scenario=paper --runs=5 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=125 --speedMin=125 --protocols=termite,aodv"}}
+  s250: {workflow: benchmark-cell.yml, blocks: [1, 6, 11, 16, 21], inputs: {harness: routing-compare, args: "--scenario=paper --runs=5 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=250 --speedMin=250 --protocols=termite,aodv"}}
+  p1: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --runs=30 --firstRun=1 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=1 --protocols=termite"}}
+  p20: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --runs=30 --firstRun=1 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=20 --protocols=termite"}}
+  sf10-25: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --runs=25 --firstRun=1 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=25 --speedMin=25 --protocols=termite --ns3::termite::RoutingProtocol::Sensitivity=10"}}
+  sf10-250: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --runs=25 --firstRun=1 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=250 --speedMin=250 --protocols=termite --ns3::termite::RoutingProtocol::Sensitivity=10"}}
+
+jobs:
+  - {arms: [termite], cells: "*"}
