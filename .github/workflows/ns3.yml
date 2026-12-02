@@ -54,7 +54,7 @@ jobs:
       # released versions (swarm-routing/ns3-swarm-core#134); the moving refs in the
       # non-blocking canary leg, outside PRs (swarm-routing/.github#411)
       dependencies: |
-        swarm-core=swarm-routing/swarm-adapter-ns3@v2.2.2
+        swarm-core=swarm-routing/swarm-adapter-ns3@v2.2.3
         routing-bench=swarm-routing/ns3-tools@v1.0.0:ns3/routing-bench
       canary-dependencies: |
         swarm-core=swarm-routing/swarm-adapter-ns3@main
@@ -71,7 +71,7 @@ jobs:
       determinism: termite-grid --seed={seed}
       dual-roots: 'core/'
       core-roots: 'core/'
-      core-deps: swarm-routing/swarm-core@c54cbbcd97b8277db6423ddd070a214f407aeda5:core
+      core-deps: swarm-routing/swarm-core@0cdb853111fbbc00b8217ed0f67c82549ad197c7:core
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
