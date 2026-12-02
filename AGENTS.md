@@ -31,6 +31,7 @@ docs/       fidelity sheet (dissertation section -> implementation), parameters 
 .github/workflows/core.yml   core/ alone: strict warnings, tests, ASan + UBSan, clang-tidy (org .clang-tidy, findings as errors), clang-format (check `core`)
 .github/workflows/ns3.yml    ns3/ in ns3-dev on the swarm-core release in swarm-core.lock, with routing-bench at a release; canary on main
 .github/workflows/benchmark-cell.yml   one benchmark cell at a pinned source_sha (reusable-benchmark-cell.yml, build mode); dispatched by ns3-campaign
+.github/workflows/campaign-tag.yml     creates a frozen campaign's campaign/<generation> tag on a commit of main (dispatch only)
 tools/bench/campaigns/   campaign plans: smoke.yaml (the change-test smoke against the base)
 ```
 
@@ -133,7 +134,11 @@ dependency commits are not the one set the campaign's cells recorded first: do
 not merge a change to that file's `dependencies` while a campaign is in
 flight, or its later cells are rejected.
 State lives in `.campaign/<generation>/` (git-ignored); a cell's artifact is
-kept 7 days.
+kept 7 days. A frozen campaign (`freeze: true`) pins its source at the tag
+`campaign/<generation>`. Agent sessions cannot push tags, so the tag comes
+from `.github/workflows/campaign-tag.yml`, dispatched with `generation` and
+`ref` (a commit on `main`). It refuses an existing tag at another commit
+(#270).
 
 `core/` builds at C++23, the C++ standard of the ns-3 release the org
 supports (ns-3's `CMAKE_CXX_STANDARD_MINIMUM`, C++23 from ns-3.46), the same

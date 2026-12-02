@@ -1,0 +1,85 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: GPL-2.0-only
+name: Campaign tag
+
+# Creates the `campaign/<generation>` tag a frozen campaign (`freeze: true` in
+# an ns3-campaign plan, tools/bench/campaigns/) pins its source at. Agent
+# sessions cannot push tags (the git proxy answers 403), so the tag is made
+# here with the workflow's own token instead of by a maintainer's push
+# (#270; swarm-routing/.github#921). Dispatched by hand only, never on a
+# schedule or an event.
+#
+# `ref` (a branch, tag or SHA) must resolve to a commit on main. A tag that
+# already exists is left alone: at the same commit the run succeeds, at a
+# different one it fails, so a campaign's tag never moves.
+on:
+  workflow_dispatch:
+    inputs:
+      generation:
+        description: "The campaign's generation (the tag is campaign/<generation>)"
+        required: true
+        type: string
+      ref:
+        description: "The commit to tag: a SHA, branch or tag that resolves to a commit on main"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: campaign-tag-${{ inputs.generation }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write  # create the tag ref
+    steps:
+      - name: Create campaign/<generation> on a commit of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GENERATION: ${{ inputs.generation }}
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          # A generation names a plan's state directory and the tag: no
+          # slashes, spaces or leading dot.
+          if ! [[ "$GENERATION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]]; then
+            echo "::error::generation '$GENERATION': letters, digits, '.', '_' and '-' only, starting with a letter or digit"
+            exit 1
+          fi
+          tag="campaign/$GENERATION"
+
+          sha=$(gh api "repos/$REPO/commits/$REF" --jq .sha) || {
+            echo "::error::ref '$REF' does not resolve to a commit"
+            exit 1
+          }
+          # On main: comparing the commit with main finds main ahead of it or
+          # identical to it.
+          status=$(gh api "repos/$REPO/compare/$sha...main" --jq .status)
+          if [[ "$status" != "ahead" && "$status" != "identical" ]]; then
+            echo "::error::$sha ($REF) is not on main (compare status: $status)"
+            exit 1
+          fi
+
+          if existing=$(gh api "repos/$REPO/git/ref/tags/$tag" --jq '[.object.type, .object.sha] | @tsv' 2>/dev/null); then
+            read -r type target <<<"$existing"
+            # An annotated tag points at a tag object: follow it to its commit.
+            if [[ "$type" == "tag" ]]; then
+              target=$(gh api "repos/$REPO/git/tags/$target" --jq .object.sha)
+            fi
+            if [[ "$target" == "$sha" ]]; then
+              echo "$tag already at $sha: nothing to do"
+              exit 0
+            fi
+            echo "::error::$tag already exists at $target, not $sha: a campaign's tag never moves"
+            exit 1
+          fi
+
+          gh api "repos/$REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" --silent
+          echo "created $tag at $sha"
+          echo "Created \`$tag\` at \`$sha\` (from \`$REF\`)." >> "$GITHUB_STEP_SUMMARY"
