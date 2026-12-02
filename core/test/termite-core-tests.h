@@ -39,6 +39,7 @@ void TestHeldTimeoutAndCap(Checker& c);
 void TestDiscoveryEndToEnd(Checker& c);
 void TestHelloWhileEmpty(Checker& c);
 void TestHelloReply(Checker& c);
+void TestHelloOverheardReply(Checker& c);
 void TestSeedWalk(Checker& c);
 void TestHelloSeedGrid(Checker& c);
 void TestControlFuzz(Checker& c);

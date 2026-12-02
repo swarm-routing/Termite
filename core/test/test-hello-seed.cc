@@ -8,6 +8,7 @@
 #include "termite-core-tests.h"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace termite::core::test {
 
@@ -113,6 +114,52 @@ void TestHelloReply(Checker& c) {
     h.events.runUntil(1.0);
     c.check(sink.control.size() == 1, "no reply to a copy, to a reply, or to an overheard reply");
     c.check(h.router.knows(6) && h.router.knows(7), "replies deposit, addressed or overheard");
+}
+
+void TestHelloOverheardReply(Checker& c) {
+    // TRM-002 (swarm-routing/Termite#260): a node that overhears a hello
+    // reply before its own first hello has a table that is not empty, so it
+    // sends no hello (fidelity "ch. 4: hello": the run stops once the table
+    // is not empty, whatever made it so; pre-registered on #201, rule 1).
+    Harness h(2);
+    Sink sink;
+    h.router.setOutput(&sink);
+    h.router.start();
+    h.router.onReceive(hello(1, 0, 5));  // 1's reply to 0, overheard before 2's phase
+    h.events.runUntil(3.0);
+    c.check(sink.count(PacketType::Hello, RouteAction::Broadcast) == 0,
+            "an overheard reply before the first hello: no hello");
+    c.check(h.router.knows(1), "the overheard reply made its sender a neighbour");
+
+    // On a six-node line (the #260 world) the replier never hears from the
+    // overhearer until a seed or other traffic: some link is known one way
+    // only after the hello exchange, and both ways once the seeds have run
+    // (one per node per 30 s period, the first in U[0, 30 s)).
+    Network net(1);
+    for (NodeAddress n = 0; n + 1 < 6; ++n)
+        net.addLink(n, n + 1);
+    net.start();
+    const auto bothWays = [&net] {
+        bool all = true;
+        for (const auto& [a, router] : net.routers())
+            for (NodeAddress n : net.links(a))
+                all = all && router->knows(n);
+        return all;
+    };
+    net.events().runUntil(1.0);
+    int hellos = 0;
+    for (const auto& line : net.trace()) {
+        double t = 0;
+        int from = 0;
+        int action = 0;
+        if (std::sscanf(line.c_str(), "%lf %d %d", &t, &from, &action) == 3 &&
+            action == static_cast<int>(RouteAction::Broadcast))
+            ++hellos;
+    }
+    c.check(hellos < 6, "a six-node line: not every node sends its first hello");
+    c.check(!bothWays(), "after the hellos, a link known one way only");
+    net.events().runUntil(31.0);
+    c.check(bothWays(), "after a seed period, every link known both ways");
 }
 
 void TestSeedWalk(Checker& c) {
