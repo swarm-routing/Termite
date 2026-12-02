@@ -5,16 +5,23 @@
 #include "termite-header.h"
 #include "termite-router.h"
 
+#include "ns3/abort.h"
 #include "ns3/boolean.h"
+#include "ns3/double.h"
 #include "ns3/ipv4.h"
 #include "ns3/log.h"
 #include "ns3/loopback-net-device.h"
 #include "ns3/node.h"
+#include "ns3/nstime.h"
+#include "ns3/swarm-deferred-packet-queue.h"
 #include "ns3/swarm-ns3-ports.h"
 #include "ns3/udp-header.h"
+#include "ns3/uinteger.h"
 
 #include <deque>
+#include <limits>
 #include <map>
+#include <sstream>
 
 namespace ns3 {
 namespace termite {
@@ -60,18 +67,166 @@ private:
 };
 
 TypeId RoutingProtocol::GetTypeId() {
+    // One attribute per core::Config field (#100), each default read from
+    // core::Config{}: the adapter repeats no constant (docs/fidelity.md).
+    static const core::Config d{};
     static TypeId tid =
         TypeId("ns3::termite::RoutingProtocol")
             .SetParent<SwarmRoutingBase>()
             .SetGroupName("Termite")
             .AddConstructor<RoutingProtocol>()
-            .AddAttribute("DeterministicMath",
-                          "Use swarm-core's deterministic exp and pow (the same bits on every "
-                          "platform) for the decay factor and the forwarding weights, not the "
-                          "libm's. On by default (fidelity: ch. 4 deterministic math, #259).",
-                          BooleanValue(true),
-                          MakeBooleanAccessor(&RoutingProtocol::m_deterministicMath),
-                          MakeBooleanChecker())
+            .AddAttribute(
+                "InitialPheromone",
+                "Pheromone of every cell of a new destination column, and of a new neighbour's "
+                "row and column, in [PheromoneFloor, PheromoneCeiling] (fidelity: ch. 4 initial "
+                "pheromone, [R05] Table 4.1).",
+                DoubleValue(d.initialPheromone),
+                MakeDoubleAccessor(&RoutingProtocol::m_initialPheromone),
+                MakeDoubleChecker<double>(0.0))
+            .AddAttribute(
+                "PheromoneCeiling",
+                "The most a cell holds, >= PheromoneFloor (fidelity: ch. 4 pheromone ceiling, "
+                "[R05] Table 4.1).",
+                DoubleValue(d.pheromoneCeiling),
+                MakeDoubleAccessor(&RoutingProtocol::m_pheromoneCeiling),
+                MakeDoubleChecker<double>(0.0))
+            .AddAttribute(
+                "PheromoneFloor",
+                "The least a known cell holds, and the value a column or row must reach to be "
+                "removed, >= 0; PheromoneFloor + Threshold > 0 (fidelity: ch. 4 pheromone floor, "
+                "[R05] Table 4.1).",
+                DoubleValue(d.pheromoneFloor),
+                MakeDoubleAccessor(&RoutingProtocol::m_pheromoneFloor),
+                MakeDoubleChecker<double>(0.0))
+            .AddAttribute(
+                "DecayRate",
+                "Decay rate tau: every cell is multiplied by e^(-tau) once per DecayPeriod (eq. "
+                "4.2), >= 0 (fidelity: ch. 4 decay rate, [R05] Table 4.1).",
+                DoubleValue(d.decayRate), MakeDoubleAccessor(&RoutingProtocol::m_decayRate),
+                MakeDoubleChecker<double>(0.0))
+            .AddAttribute(
+                "DecayPeriod",
+                "Seconds between two decays, >= 0; 0 never decays (fidelity: ch. 4 decay period, "
+                "[R05] Table 4.1).",
+                DoubleValue(d.decayPeriod), MakeDoubleAccessor(&RoutingProtocol::m_decayPeriod),
+                MakeDoubleChecker<double>(0.0))
+            .AddAttribute(
+                "Threshold",
+                "Pheromone threshold K of eq. 4.3, >= 0 (fidelity: ch. 4 pheromone threshold, "
+                "[R05] 4.2.5).",
+                DoubleValue(d.threshold), MakeDoubleAccessor(&RoutingProtocol::m_threshold),
+                MakeDoubleChecker<double>(0.0))
+            .AddAttribute("Sensitivity",
+                          "Pheromone sensitivity F, the exponent of eq. 4.3, >= 0 (fidelity: ch. 4 "
+                          "pheromone sensitivity, [RW03] eq. 3, #6).",
+                          DoubleValue(d.sensitivity),
+                          MakeDoubleAccessor(&RoutingProtocol::m_sensitivity),
+                          MakeDoubleChecker<double>(0.0))
+            .AddAttribute(
+                "Deposit",
+                "Pheromone deposit per packet gamma_c, the constant of eq. 4.1, > 0 (fidelity: "
+                "ch. 4 pheromone deposit per packet, #4, #6).",
+                DoubleValue(d.deposit), MakeDoubleAccessor(&RoutingProtocol::m_deposit),
+                MakeDoubleChecker<double>(std::numeric_limits<double>::min()))
+            .AddAttribute(
+                "DeadEndBounce",
+                "A data packet whose only neighbour is its arrival link is sent back on it "
+                "instead of dropped: a default-off mechanism beyond the paper (fidelity: ch. 4 no "
+                "next hop although the destination is known, #4, #6).",
+                BooleanValue(d.deadEndBounce),
+                MakeBooleanAccessor(&RoutingProtocol::m_deadEndBounce), MakeBooleanChecker())
+            .AddAttribute(
+                "DataTtl",
+                "Hops a data packet may take, >= 1 (fidelity: ch. 4 data TTL, [R05] Table 4.1).",
+                UintegerValue(d.dataTtl), MakeUintegerAccessor(&RoutingProtocol::m_dataTtl),
+                MakeUintegerChecker<uint8_t>(1))
+            .AddAttribute(
+                "RreqTimeout",
+                "Seconds a route request waits; data held for a destination still unknown by then "
+                "is dropped, > 0 (fidelity: ch. 4 rreq timeout, [R05] Table 4.1).",
+                DoubleValue(d.rreqTimeout), MakeDoubleAccessor(&RoutingProtocol::m_rreqTimeout),
+                MakeDoubleChecker<double>(std::numeric_limits<double>::min()))
+            .AddAttribute(
+                "RreqsPerRequest",
+                "Independent RREQ walks per route request, >= 1 (fidelity: ch. 4 RREQs per route "
+                "request, [R05] Table 4.1).",
+                UintegerValue(d.rreqsPerRequest),
+                MakeUintegerAccessor(&RoutingProtocol::m_rreqsPerRequest),
+                MakeUintegerChecker<uint32_t>(1))
+            .AddAttribute("RreqTtl",
+                          "Hops a RREQ may take, >= 1 (fidelity: ch. 4 RREQ TTL, [R05] Table 4.1).",
+                          UintegerValue(d.rreqTtl),
+                          MakeUintegerAccessor(&RoutingProtocol::m_rreqTtl),
+                          MakeUintegerChecker<uint8_t>(1))
+            .AddAttribute("RrepTtl",
+                          "Hops a RREP may take, >= 1 (fidelity: ch. 4 RREP TTL, [R05] Table 4.1).",
+                          UintegerValue(d.rrepTtl),
+                          MakeUintegerAccessor(&RoutingProtocol::m_rrepTtl),
+                          MakeUintegerChecker<uint8_t>(1))
+            .AddAttribute(
+                "HelloPeriod",
+                "Seconds between hellos while the table is empty, >= 0; 0 sends none (fidelity: "
+                "ch. 4 hello period, [R05] Table 4.1).",
+                DoubleValue(d.helloPeriod), MakeDoubleAccessor(&RoutingProtocol::m_helloPeriod),
+                MakeDoubleChecker<double>(0.0))
+            .AddAttribute(
+                "HelloPhase",
+                "The first hello of a run leaves U[0, this) seconds after start or after the "
+                "table empties, >= 0 (fidelity: ch. 4 first hello phase, repo choice, #201).",
+                DoubleValue(d.helloPhase), MakeDoubleAccessor(&RoutingProtocol::m_helloPhase),
+                MakeDoubleChecker<double>(0.0))
+            .AddAttribute("HelloReplyJitter",
+                          "A hello reply leaves U[0, this) seconds after the hello is heard, >= 0 "
+                          "(fidelity: ch. 4 hello reply delay or jitter, repo choice, #201).",
+                          DoubleValue(d.helloReplyJitter),
+                          MakeDoubleAccessor(&RoutingProtocol::m_helloReplyJitter),
+                          MakeDoubleChecker<double>(0.0))
+            .AddAttribute(
+                "SeedPeriod",
+                "Seconds between two seeds, the first U[0, this) after start, >= 0; 0 sends none "
+                "(fidelity: ch. 4 seed period, [R05] Table 4.1).",
+                DoubleValue(d.seedPeriod), MakeDoubleAccessor(&RoutingProtocol::m_seedPeriod),
+                MakeDoubleChecker<double>(0.0))
+            .AddAttribute("SeedTtl",
+                          "Hops a seed may take, >= 1 (fidelity: ch. 4 seed TTL, [R05] Table 4.1).",
+                          UintegerValue(d.seedTtl),
+                          MakeUintegerAccessor(&RoutingProtocol::m_seedTtl),
+                          MakeUintegerChecker<uint8_t>(1))
+            .AddAttribute(
+                "HeldCapacity",
+                "Data packets held for unknown destinations, all destinations, >= 1 (fidelity: "
+                "ch. 4 pending-packet buffer capacity, repo choice, #200; org rule 7).",
+                UintegerValue(d.heldCapacity),
+                MakeUintegerAccessor(&RoutingProtocol::m_heldCapacity),
+                MakeUintegerChecker<uint32_t>(1))
+            .AddAttribute(
+                "DuplicateListSize",
+                "Forwarded message IDs the duplicate list holds, >= 1 (fidelity: ch. 4 duplicate "
+                "(message-ID) list size, repo choice, #4; org rule 7).",
+                UintegerValue(d.duplicateListSize),
+                MakeUintegerAccessor(&RoutingProtocol::m_duplicateListSize),
+                MakeUintegerChecker<uint32_t>(1))
+            .AddAttribute(
+                "DepositRecordSize",
+                "Message IDs deposited for, overheard ones included, >= 1 (fidelity: ch. 4 "
+                "deposited-ID record size, repo choice, #6; org rule 7).",
+                UintegerValue(d.depositRecordSize),
+                MakeUintegerAccessor(&RoutingProtocol::m_depositRecordSize),
+                MakeUintegerChecker<uint32_t>(1))
+            .AddAttribute(
+                "TableCapacity",
+                "Cells the pheromone table holds, >= 1 (fidelity: ch. 4 pheromone table cap, repo "
+                "choice, #6; org rule 7).",
+                UintegerValue(d.tableCapacity),
+                MakeUintegerAccessor(&RoutingProtocol::m_tableCapacity),
+                MakeUintegerChecker<uint32_t>(1))
+            .AddAttribute(
+                "DeterministicMath",
+                "Use swarm-core's deterministic exp and pow (the same bits on every platform) for "
+                "the decay factor and the forwarding weights, not the libm's (fidelity: ch. 4 "
+                "deterministic math, #259).",
+                BooleanValue(d.deterministicMath),
+                MakeBooleanAccessor(&RoutingProtocol::m_deterministicMath), MakeBooleanChecker())
             .AddTraceSource("Data",
                             "A data decision this node carried out (source, message ID, "
                             "RouteAction byte, next hop).",
@@ -87,16 +242,100 @@ TypeId RoutingProtocol::GetTypeId() {
     return tid;
 }
 
-RoutingProtocol::RoutingProtocol() = default;
+// The attributes' values are set when the object is built through its TypeId
+// (CreateObject, an ObjectFactory); these are the same defaults for any other
+// construction: core::Config's (#100).
+RoutingProtocol::RoutingProtocol()
+    : m_initialPheromone(core::Config{}.initialPheromone),
+      m_pheromoneCeiling(core::Config{}.pheromoneCeiling),
+      m_pheromoneFloor(core::Config{}.pheromoneFloor), m_decayRate(core::Config{}.decayRate),
+      m_decayPeriod(core::Config{}.decayPeriod), m_threshold(core::Config{}.threshold),
+      m_sensitivity(core::Config{}.sensitivity), m_deposit(core::Config{}.deposit),
+      m_deadEndBounce(core::Config{}.deadEndBounce), m_dataTtl(core::Config{}.dataTtl),
+      m_rreqTimeout(core::Config{}.rreqTimeout),
+      m_rreqsPerRequest(static_cast<uint32_t>(core::Config{}.rreqsPerRequest)),
+      m_rreqTtl(core::Config{}.rreqTtl), m_rrepTtl(core::Config{}.rrepTtl),
+      m_helloPeriod(core::Config{}.helloPeriod), m_helloPhase(core::Config{}.helloPhase),
+      m_helloReplyJitter(core::Config{}.helloReplyJitter), m_seedPeriod(core::Config{}.seedPeriod),
+      m_seedTtl(core::Config{}.seedTtl),
+      m_heldCapacity(static_cast<uint32_t>(core::Config{}.heldCapacity)),
+      m_duplicateListSize(static_cast<uint32_t>(core::Config{}.duplicateListSize)),
+      m_depositRecordSize(static_cast<uint32_t>(core::Config{}.depositRecordSize)),
+      m_tableCapacity(static_cast<uint32_t>(core::Config{}.tableCapacity)),
+      m_deterministicMath(core::Config{}.deterministicMath) {}
 
 RoutingProtocol::~RoutingProtocol() = default;
+
+std::string RoutingProtocol::ConfigError(const core::Config& config, uint32_t queuePackets,
+                                         double queueAgeSeconds) {
+    std::ostringstream why;
+    if (!(config.pheromoneFloor + config.threshold > 0.0)) {
+        // Eq. 4.3 divides each weight by the best one, (P + K) of the most
+        // reinforced cell: with a floor and K of 0 that can be 0.
+        why << "PheromoneFloor + Threshold must be > 0 (eq. 4.3 divides by the best weight), got "
+            << config.pheromoneFloor << " + " << config.threshold;
+    } else if (config.pheromoneCeiling < config.pheromoneFloor) {
+        why << "PheromoneCeiling " << config.pheromoneCeiling << " is below PheromoneFloor "
+            << config.pheromoneFloor;
+    } else if (config.initialPheromone < config.pheromoneFloor ||
+               config.initialPheromone > config.pheromoneCeiling) {
+        why << "InitialPheromone " << config.initialPheromone << " is outside [PheromoneFloor "
+            << config.pheromoneFloor << ", PheromoneCeiling " << config.pheromoneCeiling << "]";
+    } else if (config.heldCapacity > queuePackets) {
+        // The base's queue holds the packets the core holds: a smaller one
+        // drops what the core has accepted.
+        why << "HeldCapacity " << config.heldCapacity << " exceeds the deferred queue's MaxPackets "
+            << queuePackets;
+    } else if (!(config.rreqTimeout < queueAgeSeconds)) {
+        // A held packet must outlive the core's wait, or the base drops it first.
+        why << "RreqTimeout " << config.rreqTimeout
+            << " s is not below the deferred queue's MaxAge " << queueAgeSeconds << " s";
+    }
+    return why.str();
+}
+
+core::Config RoutingProtocol::MakeConfig() const {
+    core::Config c;
+    c.initialPheromone = m_initialPheromone;
+    c.pheromoneCeiling = m_pheromoneCeiling;
+    c.pheromoneFloor = m_pheromoneFloor;
+    c.decayRate = m_decayRate;
+    c.decayPeriod = m_decayPeriod;
+    c.threshold = m_threshold;
+    c.sensitivity = m_sensitivity;
+    c.deposit = m_deposit;
+    c.deadEndBounce = m_deadEndBounce;
+    c.dataTtl = m_dataTtl;
+    c.rreqTimeout = m_rreqTimeout;
+    c.rreqsPerRequest = m_rreqsPerRequest;
+    c.rreqTtl = m_rreqTtl;
+    c.rrepTtl = m_rrepTtl;
+    c.helloPeriod = m_helloPeriod;
+    c.helloPhase = m_helloPhase;
+    c.helloReplyJitter = m_helloReplyJitter;
+    c.seedPeriod = m_seedPeriod;
+    c.seedTtl = m_seedTtl;
+    c.heldCapacity = m_heldCapacity;
+    c.duplicateListSize = m_duplicateListSize;
+    c.depositRecordSize = m_depositRecordSize;
+    c.tableCapacity = m_tableCapacity;
+    c.deterministicMath = m_deterministicMath;
+    return c;
+}
 
 void RoutingProtocol::DoInitialize() {
     // The interfaces are up by now (addresses are assigned before the
     // simulation starts), so the node's address is known. The protocol
-    // constants are core::Config's defaults, each sourced in docs/fidelity.md.
-    core::Config config;
-    config.deterministicMath = m_deterministicMath;
+    // constants are the attributes' values (#100): core::Config's defaults,
+    // each sourced in docs/fidelity.md, unless a script set them.
+    const core::Config config = MakeConfig();
+    UintegerValue queuePackets;
+    GetDeferredQueue()->GetAttribute("MaxPackets", queuePackets);
+    TimeValue queueAge;
+    GetDeferredQueue()->GetAttribute("MaxAge", queueAge);
+    const std::string error =
+        ConfigError(config, static_cast<uint32_t>(queuePackets.Get()), queueAge.Get().GetSeconds());
+    NS_ABORT_MSG_IF(!error.empty(), "ns3::termite::RoutingProtocol: " << error);
     const core::NodeAddress self = ToNodeAddress(MainAddress());
     m_router = std::make_unique<core::Router>(self, config, Rng(), Timers());
     m_output = std::make_unique<Output>(*this);

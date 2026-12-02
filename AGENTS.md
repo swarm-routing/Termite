@@ -22,7 +22,8 @@ core/       simulator-agnostic algorithm + unit tests (no ns-3 headers; MIT OR G
   termite-coreConfig.cmake.in   the CMake package termite-core (TERMITE_CORE_INSTALL, on swarm-core's package; #135)
 ns3/        contrib module `termite` (GPL-2.0-only), compiling core/ on swarm-core
   model/termite-header.*            the core's header as an ns3::Header, right after the UDP header of every data packet (in front of any other transport header; #95)
-  model/termite-routing-protocol.*  the adapter: SwarmRoutingBase carrying out the core's decisions, promiscuous reception
+  model/termite-routing-protocol.*  the adapter: SwarmRoutingBase carrying out the core's decisions, promiscuous reception;
+                                    every core::Config field an attribute, its default read from core::Config{} (#100; docs/configuration.md)
   helper/termite-helper.*           TermiteHelper (swarm-core's SwarmRoutingHelper)
   helper/termite-bench-arms.cc      the `termite` arm of ns3-tools' routing-compare (built only beside routing-bench)
   examples/termite-grid.cc          a fresh 4 x 4 grid that delivers (hello, seed, route discovery); the `determinism:` program
