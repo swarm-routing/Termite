@@ -6,7 +6,7 @@
 |---|---|
 | ID | TRM-002 |
 | RCAPA ticket | [swarm-routing/Termite#260](https://github.com/swarm-routing/Termite/issues/260): `[rcapa] TRM-002 core: a node that overhears a hello reply before its own hello skips it, so its neighbours never learn it` |
-| Status | investigated: **no defect against the fidelity sheet**; the behaviour is [R05] §4.2.6 as the sheet's row "ch. 4: hello" reads it. Open on the maintainer's decision whether to keep the rule as written (recommended) or record a deviation |
+| Status | investigated: **no defect against the fidelity sheet**; the behaviour is [R05] §4.2.6 as the sheet's row "ch. 4: hello" reads it. The maintainer kept the rule as written, no deviation (2026-12-02, [decision](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7346869521)) |
 | Releases | none affected: the rule came with `14da45e` (swarm-routing/Termite#250), and `git tag --contains 14da45e` prints nothing (the one tag, `v0.1.0`, is `a114db4`, 2026-11-11). The `termite-core` vcpkg port is not published |
 | Found | 2026-11-29, in swarm-routing/Termite#260, by the site worker running Termite's `core/` at `main` `eb5d620` in the browser simulator |
 | Last checked | 2026-12-02: the core test below (50 seeds of the core's `Network` harness) and the sweep program, on the branch of swarm-routing/Termite#269 (from `main` `eff3c37`) on swarm-core v2.2.1 |
@@ -141,7 +141,7 @@ classDiagram
 | Action | Where | Status |
 |--------|-------|--------|
 | None in the code: it does what the sheet's row "ch. 4: hello" and swarm-routing/Termite#201 rule 1 say | the PR that adds this document | done (no change) |
-| The maintainer decides whether to keep [R05] §4.2.6 as written (recommended: Termite is a comparator arm, golden rule 11, and the effect lasts about one seed period when seeds arrive, one more for each seed lost) or to record a deviation on the sheet (for example: a node that has only overheard others still sends its first hello) | [swarm-routing/Termite#260](https://github.com/swarm-routing/Termite/issues/260) | open |
+| The maintainer decides whether to keep [R05] §4.2.6 as written (recommended: Termite is a comparator arm, golden rule 11, and the effect lasts about one seed period when seeds arrive, one more for each seed lost) or to record a deviation on the sheet (for example: a node that has only overheard others still sends its first hello) | [swarm-routing/Termite#260](https://github.com/swarm-routing/Termite/issues/260) | done: kept as written, no deviation ([decision](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7346869521), 2026-12-02); the sheet's row "ch. 4: hello" records it |
 
 ## Preventive actions
 
@@ -156,7 +156,8 @@ classDiagram
 | 2026-11-28 | Hello and seed in the core (swarm-routing/Termite#250, `14da45e`), as pre-registered on swarm-routing/Termite#201 |
 | 2026-11-29 | Seen by the site worker on `eb5d620`; RCAPA ticket opened (swarm-routing/Termite#260) |
 | 2026-12-02 | Hypothesis, source, reproduction and verdict logged on the ticket ([hypothesis](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7341957583), [source](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7341959924), [reproduce](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7341965751), [verdict](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7341967616)) |
-| 2026-12-02 | This document and the preventive core test; the maintainer's decision open |
+| 2026-12-02 | This document and the preventive core test (swarm-routing/Termite#269, `c8fe73a`) |
+| 2026-12-02 | The maintainer keeps [R05] §4.2.6 as written, no deviation ([decision](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7346869521), [logged](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7346911219)) |
 
 ## Links
 
