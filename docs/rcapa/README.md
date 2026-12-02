@@ -51,6 +51,7 @@ sequenceDiagram
 | ID | RCAPA | RCAPA ticket | Fixed in |
 |----|-------|--------------|----------|
 | TRM-001 | [core calls libm exp and pow, so native and WebAssembly builds differ by 1 ULP](rcapa-libm-exp-pow-differs-across-platforms.md) | [swarm-routing/Termite#259](https://github.com/swarm-routing/Termite/issues/259) | on `main` in swarm-routing/Termite#262 and swarm-routing/Termite#264; no release yet |
+| TRM-002 | [a node that overhears a hello reply before its own hello skips it, so its neighbours never learn it](rcapa-overheard-hello-reply-skips-first-hello.md) | [swarm-routing/Termite#260](https://github.com/swarm-routing/Termite/issues/260) | no defect against the fidelity sheet ([R05] §4.2.6 as written); the maintainer's decision open |
 
 ## Adding one: the ticket first
 
