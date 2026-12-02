@@ -93,8 +93,13 @@ public:
     /// across fields the attributes' checkers cannot make (#100). The
     /// eq. 4.3 weights need pheromoneFloor + threshold > 0 (a best weight of
     /// 0 divides by 0), and pheromoneFloor <= initialPheromone <=
-    /// pheromoneCeiling.
-    static std::string ConfigError(const core::Config& config);
+    /// pheromoneCeiling. The base's deferred queue holds the data the core
+    /// holds (#200), so it must hold as many packets (heldCapacity <=
+    /// `queuePackets`, its MaxPackets) for longer than the core waits
+    /// (rreqTimeout < `queueAgeSeconds`, its MaxAge), or held data is lost
+    /// before the core decides.
+    static std::string ConfigError(const core::Config& config, uint32_t queuePackets,
+                                   double queueAgeSeconds);
 
     /// A data decision this node carried out: the packet's (source, message
     /// ID), the swarm::core::RouteAction as its byte, and the next hop

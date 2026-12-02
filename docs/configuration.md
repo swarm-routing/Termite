@@ -26,8 +26,11 @@ Each attribute's checker refuses a value out of its range. The router is
 built from the values at `DoInitialize`, which aborts with a message on a
 combination it cannot run with (`RoutingProtocol::ConfigError`): `PheromoneFloor`
 + `Threshold` must be > 0 (eq. 4.3 divides by the best weight), and
-`PheromoneFloor` <= `InitialPheromone` <= `PheromoneCeiling`. `core/` alone
-takes a `core::Config` in `core::Router`'s constructor.
+`PheromoneFloor` <= `InitialPheromone` <= `PheromoneCeiling`. Held data waits
+in swarm-core's deferred queue (`ns3::DeferredPacketQueue`, the base's
+`DeferredQueue`), so `HeldCapacity` <= its `MaxPackets` (64) and `RreqTimeout`
+< its `MaxAge` (30 s); raise those to go beyond. `core/` alone takes a
+`core::Config` in `core::Router`'s constructor.
 
 ## Parameters
 
@@ -46,7 +49,7 @@ Each row's long form (the paper's wording, readings, deviations) is its row in
 | `Deposit` ([`core::Config::deposit`](../core/termite-config.h)) | `double` | `1` | none | > 0 | [RW03] eq. 1 (γc, eq. 4.1); [#4](https://github.com/swarm-routing/Termite/issues/4), [#6](https://github.com/swarm-routing/Termite/issues/6) | `ns3::termite::RoutingProtocol::Deposit` |
 | `DeadEndBounce` ([`core::Config::deadEndBounce`](../core/termite-config.h)) | `bool` | `false` | none | true, false | implementation choice: a default-off mechanism beyond the paper ([#4](https://github.com/swarm-routing/Termite/issues/4), [#6](https://github.com/swarm-routing/Termite/issues/6)) | `ns3::termite::RoutingProtocol::DeadEndBounce` |
 | `DataTtl` ([`core::Config::dataTtl`](../core/termite-config.h)) | `uint8` | `32` | hops | 1–255 | [R05] Table 4.1, p. 84 | `ns3::termite::RoutingProtocol::DataTtl` |
-| `RreqTimeout` ([`core::Config::rreqTimeout`](../core/termite-config.h)) | `double` | `2` | s | > 0 | [R05] Table 4.1, p. 84 | `ns3::termite::RoutingProtocol::RreqTimeout` |
+| `RreqTimeout` ([`core::Config::rreqTimeout`](../core/termite-config.h)) | `double` | `2` | s | > 0, < the deferred queue's `MaxAge` | [R05] Table 4.1, p. 84 | `ns3::termite::RoutingProtocol::RreqTimeout` |
 | `RreqsPerRequest` ([`core::Config::rreqsPerRequest`](../core/termite-config.h)) | `uint32` | `2` | none | >= 1 | [R05] Table 4.1, p. 84 | `ns3::termite::RoutingProtocol::RreqsPerRequest` |
 | `RreqTtl` ([`core::Config::rreqTtl`](../core/termite-config.h)) | `uint8` | `32` | hops | 1–255 | [R05] Table 4.1, p. 84 | `ns3::termite::RoutingProtocol::RreqTtl` |
 | `RrepTtl` ([`core::Config::rrepTtl`](../core/termite-config.h)) | `uint8` | `32` | hops | 1–255 | [R05] Table 4.1, p. 84 | `ns3::termite::RoutingProtocol::RrepTtl` |
@@ -55,7 +58,7 @@ Each row's long form (the paper's wording, readings, deviations) is its row in
 | `HelloReplyJitter` ([`core::Config::helloReplyJitter`](../core/termite-config.h)) | `double` | `0.01` | s | >= 0 | implementation choice: as AntHocNet's arm ([#201](https://github.com/swarm-routing/Termite/issues/201)) | `ns3::termite::RoutingProtocol::HelloReplyJitter` |
 | `SeedPeriod` ([`core::Config::seedPeriod`](../core/termite-config.h)) | `double` | `30` | s | >= 0 (0: no seed) | [R05] Table 4.1, p. 84 | `ns3::termite::RoutingProtocol::SeedPeriod` |
 | `SeedTtl` ([`core::Config::seedTtl`](../core/termite-config.h)) | `uint8` | `4` | hops | 1–255 | [R05] Table 4.1, p. 84 | `ns3::termite::RoutingProtocol::SeedTtl` |
-| `HeldCapacity` ([`core::Config::heldCapacity`](../core/termite-config.h)) | `uint32` | `64` | packets | >= 1 | implementation choice: the arm's shared queue size, org rule 7 ([#200](https://github.com/swarm-routing/Termite/issues/200)) | `ns3::termite::RoutingProtocol::HeldCapacity` |
+| `HeldCapacity` ([`core::Config::heldCapacity`](../core/termite-config.h)) | `uint32` | `64` | packets | >= 1, <= the deferred queue's `MaxPackets` | implementation choice: the arm's shared queue size, org rule 7 ([#200](https://github.com/swarm-routing/Termite/issues/200)) | `ns3::termite::RoutingProtocol::HeldCapacity` |
 | `DuplicateListSize` ([`core::Config::duplicateListSize`](../core/termite-config.h)) | `uint32` | `64` | entries | >= 1 | implementation choice: org rule 7 ([#4](https://github.com/swarm-routing/Termite/issues/4)) | `ns3::termite::RoutingProtocol::DuplicateListSize` |
 | `DepositRecordSize` ([`core::Config::depositRecordSize`](../core/termite-config.h)) | `uint32` | `256` | entries | >= 1 | implementation choice: four times the duplicate list, org rule 7 ([#6](https://github.com/swarm-routing/Termite/issues/6)) | `ns3::termite::RoutingProtocol::DepositRecordSize` |
 | `TableCapacity` ([`core::Config::tableCapacity`](../core/termite-config.h)) | `uint32` | `4096` | cells | >= 1 | implementation choice: 100 destinations over 40 neighbours, org rule 7 ([#6](https://github.com/swarm-routing/Termite/issues/6)) | `ns3::termite::RoutingProtocol::TableCapacity` |

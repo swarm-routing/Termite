@@ -1376,6 +1376,17 @@ ConfigAttributes CoreDefaults() {
             {{"DeadEndBounce", d.deadEndBounce}, {"DeterministicMath", d.deterministicMath}}};
 }
 
+/// The base's deferred queue limits (MaxPackets, MaxAge in seconds), at the
+/// queue's own defaults.
+std::pair<uint32_t, double> QueueLimits() {
+    Ptr<DeferredPacketQueue> q = CreateObject<DeferredPacketQueue>();
+    UintegerValue packets;
+    q->GetAttribute("MaxPackets", packets);
+    TimeValue age;
+    q->GetAttribute("MaxAge", age);
+    return {static_cast<uint32_t>(packets.Get()), age.Get().GetSeconds()};
+}
+
 class AttributeDefaultsTestCase : public TestCase {
 public:
     AttributeDefaultsTestCase()
@@ -1406,8 +1417,9 @@ private:
             p->GetAttribute(name, v);
             NS_TEST_EXPECT_MSG_EQ(v.Get(), want, name);
         }
-        NS_TEST_EXPECT_MSG_EQ(ns3::termite::RoutingProtocol::ConfigError({}), std::string(),
-                              "core::Config{} runs");
+        const auto [packets, age] = QueueLimits();
+        NS_TEST_EXPECT_MSG_EQ(ns3::termite::RoutingProtocol::ConfigError({}, packets, age),
+                              std::string(), "core::Config{} runs on the base's default queue");
     }
 };
 
@@ -1421,7 +1433,8 @@ private:
     static std::string Error(const std::function<void(::termite::core::Config&)>& change) {
         ::termite::core::Config c;
         change(c);
-        return ns3::termite::RoutingProtocol::ConfigError(c);
+        const auto [packets, age] = QueueLimits();
+        return ns3::termite::RoutingProtocol::ConfigError(c, packets, age);
     }
 
     void DoRun() override {
@@ -1443,6 +1456,19 @@ private:
         const std::string initial = Error([](Config& c) { c.initialPheromone = 0.01; });
         NS_TEST_EXPECT_MSG_NE(initial.find("InitialPheromone"), std::string::npos,
                               "an initial pheromone below the floor: " << initial);
+        // The base's deferred queue holds what the core holds (#200).
+        const auto [packets, age] = QueueLimits();
+        const std::string held = Error([packets](Config& c) { c.heldCapacity = packets + 1; });
+        NS_TEST_EXPECT_MSG_NE(held.find("HeldCapacity"), std::string::npos,
+                              "more held packets than the queue holds: " << held);
+        const std::string timeout = Error([age](Config& c) { c.rreqTimeout = age; });
+        NS_TEST_EXPECT_MSG_NE(timeout.find("RreqTimeout"), std::string::npos,
+                              "a wait the queue does not outlast: " << timeout);
+        NS_TEST_EXPECT_MSG_EQ(Error([packets, age](Config& c) {
+                                  c.heldCapacity = packets;
+                                  c.rreqTimeout = age / 2;
+                              }),
+                              std::string(), "within the queue's limits runs");
         // A single value out of range is refused by its attribute's checker.
         Ptr<ns3::termite::RoutingProtocol> p = CreateObject<ns3::termite::RoutingProtocol>();
         NS_TEST_EXPECT_MSG_EQ(p->SetAttributeFailSafe("Deposit", DoubleValue(0.0)), false,

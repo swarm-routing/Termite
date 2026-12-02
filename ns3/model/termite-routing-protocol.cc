@@ -12,6 +12,8 @@
 #include "ns3/log.h"
 #include "ns3/loopback-net-device.h"
 #include "ns3/node.h"
+#include "ns3/nstime.h"
+#include "ns3/swarm-deferred-packet-queue.h"
 #include "ns3/swarm-ns3-ports.h"
 #include "ns3/udp-header.h"
 #include "ns3/uinteger.h"
@@ -264,7 +266,8 @@ RoutingProtocol::RoutingProtocol()
 
 RoutingProtocol::~RoutingProtocol() = default;
 
-std::string RoutingProtocol::ConfigError(const core::Config& config) {
+std::string RoutingProtocol::ConfigError(const core::Config& config, uint32_t queuePackets,
+                                         double queueAgeSeconds) {
     std::ostringstream why;
     if (!(config.pheromoneFloor + config.threshold > 0.0)) {
         // Eq. 4.3 divides each weight by the best one, (P + K) of the most
@@ -278,6 +281,15 @@ std::string RoutingProtocol::ConfigError(const core::Config& config) {
                config.initialPheromone > config.pheromoneCeiling) {
         why << "InitialPheromone " << config.initialPheromone << " is outside [PheromoneFloor "
             << config.pheromoneFloor << ", PheromoneCeiling " << config.pheromoneCeiling << "]";
+    } else if (config.heldCapacity > queuePackets) {
+        // The base's queue holds the packets the core holds: a smaller one
+        // drops what the core has accepted.
+        why << "HeldCapacity " << config.heldCapacity << " exceeds the deferred queue's MaxPackets "
+            << queuePackets;
+    } else if (!(config.rreqTimeout < queueAgeSeconds)) {
+        // A held packet must outlive the core's wait, or the base drops it first.
+        why << "RreqTimeout " << config.rreqTimeout
+            << " s is not below the deferred queue's MaxAge " << queueAgeSeconds << " s";
     }
     return why.str();
 }
@@ -317,7 +329,12 @@ void RoutingProtocol::DoInitialize() {
     // constants are the attributes' values (#100): core::Config's defaults,
     // each sourced in docs/fidelity.md, unless a script set them.
     const core::Config config = MakeConfig();
-    const std::string error = ConfigError(config);
+    UintegerValue queuePackets;
+    GetDeferredQueue()->GetAttribute("MaxPackets", queuePackets);
+    TimeValue queueAge;
+    GetDeferredQueue()->GetAttribute("MaxAge", queueAge);
+    const std::string error =
+        ConfigError(config, static_cast<uint32_t>(queuePackets.Get()), queueAge.Get().GetSeconds());
     NS_ABORT_MSG_IF(!error.empty(), "ns3::termite::RoutingProtocol: " << error);
     const core::NodeAddress self = ToNodeAddress(MainAddress());
     m_router = std::make_unique<core::Router>(self, config, Rng(), Timers());
