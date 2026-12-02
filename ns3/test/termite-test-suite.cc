@@ -24,9 +24,12 @@
 //   another (org rule 5).
 // Through the include path (core/, resolved past the contrib link), not
 // "../../core/...": gcov would collapse that beside the link, not its target.
+#include "termite-config.h"
 #include "test/termite-core-tests.h"
 #include "../model/termite-header.h"
 
+#include "ns3/boolean.h"
+#include "ns3/double.h"
 #include "ns3/inet-socket-address.h"
 #include "ns3/internet-stack-helper.h"
 #include "ns3/ipv4-address-helper.h"
@@ -42,11 +45,13 @@
 #include "ns3/test.h"
 #include "ns3/udp-header.h"
 #include "ns3/udp-socket-factory.h"
+#include "ns3/uinteger.h"
 #include "ns3/wifi-helper.h"
 #include "ns3/yans-wifi-helper.h"
 
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -243,7 +248,8 @@ class Net {
 public:
     /// `first` is the host part of node 0's address in 10.1.<subnet>.0/24.
     Net(const std::vector<Vector>& positions, uint32_t seed, const char* subnet = "10.1.1.0",
-        const char* first = "0.0.0.1", bool observe = false) {
+        const char* first = "0.0.0.1", bool observe = false,
+        const std::function<void(TermiteHelper&)>& configure = {}) {
         SwarmCoreSeed(seed);
         m_nodes.Create(positions.size());
         MobilityHelper mobility;
@@ -270,7 +276,8 @@ public:
         m_devs = wifi.Install(phy, mac, m_nodes);
 
         TermiteHelper termite;
-        termite.Install(m_nodes);  // the IPv4 stack brings the packet-socket factory
+        if (configure) configure(termite);  // the protocol's attributes (#100)
+        termite.Install(m_nodes);           // the IPv4 stack brings the packet-socket factory
         Ipv4AddressHelper a;
         a.SetBase(subnet, "255.255.255.0", first);
         m_ifs = a.Assign(m_devs);
@@ -1243,14 +1250,23 @@ private:
 
 /// Node 0 sends to node 3 across a diamond whose two middle nodes both carry
 /// a trail of 3's, with equal pheromone: eq. 4.3 draws between them.
-std::unique_ptr<Net> Diamond(uint32_t seed, bool observe = false) {
+/// `configure` sets the protocol's attributes (#100); `skewed` lays a second
+/// trail through node 1, so node 0 holds more pheromone for 3 through 1 than
+/// through 2.
+std::unique_ptr<Net> Diamond(uint32_t seed, bool observe = false,
+                             const std::function<void(TermiteHelper&)>& configure = {},
+                             bool skewed = false) {
     auto n = std::make_unique<Net>(
         std::vector<Vector>{{0, 0, 0}, {150, 100, 0}, {150, -100, 0}, {300, 0, 0}}, seed,
-        "10.1.1.0", "0.0.0.1", observe);
+        "10.1.1.0", "0.0.0.1", observe, configure);
     n->Lay(0.1, 3, 1, Trail(*n, 3, 3, 1, kTrailId, 32));
     n->Lay(0.2, 3, 2, Trail(*n, 3, 3, 2, kTrailId + 1, 32));
     n->Lay(0.3, 1, 0, Trail(*n, 3, 1, 0, kTrailId, 31));
     n->Lay(0.4, 2, 0, Trail(*n, 3, 2, 0, kTrailId + 1, 31));
+    if (skewed) {
+        n->Lay(0.5, 3, 1, Trail(*n, 3, 3, 1, kTrailId + 2, 32));
+        n->Lay(0.6, 1, 0, Trail(*n, 3, 1, 0, kTrailId + 2, 31));
+    }
     n->Send(1.0, 0.25, 12, 0, n->Addr(3));
     n->Run(5.0);
     return n;
@@ -1325,6 +1341,183 @@ private:
     }
 };
 
+/// The attributes of core::Config's fields (#100), with the value
+/// core::Config{} holds for each, as the attribute's own value type.
+struct ConfigAttributes {
+    std::vector<std::pair<std::string, double>> doubles;
+    std::vector<std::pair<std::string, uint64_t>> uints;
+    std::vector<std::pair<std::string, bool>> bools;
+};
+
+ConfigAttributes CoreDefaults() {
+    const ::termite::core::Config d{};
+    return {{{"InitialPheromone", d.initialPheromone},
+             {"PheromoneCeiling", d.pheromoneCeiling},
+             {"PheromoneFloor", d.pheromoneFloor},
+             {"DecayRate", d.decayRate},
+             {"DecayPeriod", d.decayPeriod},
+             {"Threshold", d.threshold},
+             {"Sensitivity", d.sensitivity},
+             {"Deposit", d.deposit},
+             {"RreqTimeout", d.rreqTimeout},
+             {"HelloPeriod", d.helloPeriod},
+             {"HelloPhase", d.helloPhase},
+             {"HelloReplyJitter", d.helloReplyJitter},
+             {"SeedPeriod", d.seedPeriod}},
+            {{"DataTtl", d.dataTtl},
+             {"RreqsPerRequest", d.rreqsPerRequest},
+             {"RreqTtl", d.rreqTtl},
+             {"RrepTtl", d.rrepTtl},
+             {"SeedTtl", d.seedTtl},
+             {"HeldCapacity", d.heldCapacity},
+             {"DuplicateListSize", d.duplicateListSize},
+             {"DepositRecordSize", d.depositRecordSize},
+             {"TableCapacity", d.tableCapacity}},
+            {{"DeadEndBounce", d.deadEndBounce}, {"DeterministicMath", d.deterministicMath}}};
+}
+
+class AttributeDefaultsTestCase : public TestCase {
+public:
+    AttributeDefaultsTestCase()
+        : TestCase("attributes: one per core::Config field, each defaulting to core::Config{} "
+                   "(#100)") {}
+
+private:
+    void DoRun() override {
+        const ConfigAttributes all = CoreDefaults();
+        const TypeId tid = ns3::termite::RoutingProtocol::GetTypeId();
+        NS_TEST_EXPECT_MSG_EQ(tid.GetAttributeN(),
+                              all.doubles.size() + all.uints.size() + all.bools.size(),
+                              "one attribute per core::Config field, no other");
+        // Built through its TypeId, as a helper builds it.
+        Ptr<ns3::termite::RoutingProtocol> p = CreateObject<ns3::termite::RoutingProtocol>();
+        for (const auto& [name, want] : all.doubles) {
+            DoubleValue v;
+            p->GetAttribute(name, v);
+            NS_TEST_EXPECT_MSG_EQ(v.Get(), want, name);
+        }
+        for (const auto& [name, want] : all.uints) {
+            UintegerValue v;
+            p->GetAttribute(name, v);
+            NS_TEST_EXPECT_MSG_EQ(v.Get(), want, name);
+        }
+        for (const auto& [name, want] : all.bools) {
+            BooleanValue v;
+            p->GetAttribute(name, v);
+            NS_TEST_EXPECT_MSG_EQ(v.Get(), want, name);
+        }
+        NS_TEST_EXPECT_MSG_EQ(ns3::termite::RoutingProtocol::ConfigError({}), std::string(),
+                              "core::Config{} runs");
+    }
+};
+
+class AttributeInvalidTestCase : public TestCase {
+public:
+    AttributeInvalidTestCase()
+        : TestCase("attributes: a combination a router cannot run with is refused with a "
+                   "message (#100)") {}
+
+private:
+    static std::string Error(const std::function<void(::termite::core::Config&)>& change) {
+        ::termite::core::Config c;
+        change(c);
+        return ns3::termite::RoutingProtocol::ConfigError(c);
+    }
+
+    void DoRun() override {
+        using ::termite::core::Config;
+        const std::string zero = Error([](Config& c) {
+            c.pheromoneFloor = 0.0;
+            c.threshold = 0.0;
+        });
+        NS_TEST_EXPECT_MSG_NE(zero.find("PheromoneFloor + Threshold"), std::string::npos,
+                              "floor 0 with K = 0: eq. 4.3 would divide by 0: " << zero);
+        NS_TEST_EXPECT_MSG_EQ(Error([](Config& c) {
+                                  c.pheromoneFloor = 0.0;
+                                  c.threshold = 0.5;
+                              }),
+                              std::string(), "floor 0 with K > 0 runs");
+        const std::string ceiling = Error([](Config& c) { c.pheromoneCeiling = 0.05; });
+        NS_TEST_EXPECT_MSG_NE(ceiling.find("PheromoneCeiling"), std::string::npos,
+                              "a ceiling below the floor: " << ceiling);
+        const std::string initial = Error([](Config& c) { c.initialPheromone = 0.01; });
+        NS_TEST_EXPECT_MSG_NE(initial.find("InitialPheromone"), std::string::npos,
+                              "an initial pheromone below the floor: " << initial);
+        // A single value out of range is refused by its attribute's checker.
+        Ptr<ns3::termite::RoutingProtocol> p = CreateObject<ns3::termite::RoutingProtocol>();
+        NS_TEST_EXPECT_MSG_EQ(p->SetAttributeFailSafe("Deposit", DoubleValue(0.0)), false,
+                              "a deposit of 0");
+        NS_TEST_EXPECT_MSG_EQ(p->SetAttributeFailSafe("Sensitivity", DoubleValue(-1.0)), false,
+                              "a negative F");
+        NS_TEST_EXPECT_MSG_EQ(p->SetAttributeFailSafe("TableCapacity", UintegerValue(0)), false,
+                              "a table of no cell");
+        NS_TEST_EXPECT_MSG_EQ(p->SetAttributeFailSafe("DataTtl", UintegerValue(0)), false,
+                              "a data TTL of 0");
+    }
+};
+
+class AttributeRunTestCase : public TestCase {
+public:
+    AttributeRunTestCase()
+        : TestCase("attributes: every default set explicitly changes nothing; Sensitivity "
+                   "changes the forwarding (#100)") {}
+
+private:
+    /// How often node 0 sent its own packets through node 2, the less
+    /// reinforced middle node of the skewed diamond.
+    static uint32_t ThroughTwo(const Net& n) {
+        uint32_t count = 0;
+        for (const auto& line : n.trace) {
+            if (line.find(" n0 src=10.1.1.1 ") != std::string::npos &&
+                line.find("next=10.1.1.3") != std::string::npos)
+                ++count;
+        }
+        return count;
+    }
+
+    void DoRun() override {
+        std::vector<std::string> plain;
+        {
+            const auto n = Diamond(1);
+            plain = n->trace;
+        }
+        // Every attribute set to the value it already has: the run is the
+        // default run, decision for decision.
+        const auto setAll = [](TermiteHelper& h) {
+            const ConfigAttributes all = CoreDefaults();
+            for (const auto& [name, v] : all.doubles)
+                h.Set(name, DoubleValue(v));
+            for (const auto& [name, v] : all.uints)
+                h.Set(name, UintegerValue(v));
+            for (const auto& [name, v] : all.bools)
+                h.Set(name, BooleanValue(v));
+        };
+        {
+            const auto n = Diamond(1, false, setAll);
+            NS_TEST_ASSERT_MSG_GT(plain.size(), 0u, "something happened");
+            NS_TEST_EXPECT_MSG_EQ((n->trace == plain), true, "explicit defaults: identical trace");
+        }
+        // Node 0 holds about 3 for node 3 through node 1 and 2 through node
+        // 2. F = 0 weighs them alike (eq. 4.3); F = 20 gives node 2
+        // (2/3)^20, about 3e-4 of node 1's weight.
+        const auto sensitivity = [](double f) {
+            return [f](TermiteHelper& h) { h.Set("Sensitivity", DoubleValue(f)); };
+        };
+        // One network at a time: each takes the same addresses.
+        for (const double f : {0.0, 20.0}) {
+            const auto n = Diamond(1, false, sensitivity(f), true);
+            if (f == 0.0) {
+                // F = 0 weighs every neighbour alike at nodes 1 and 2 too, so
+                // some packets wander between them; delivery is not asserted.
+                NS_TEST_EXPECT_MSG_GT(ThroughTwo(*n), 0u, "F = 0: node 2 carries some");
+            } else {
+                NS_TEST_EXPECT_MSG_EQ(n->received[3], 12u, "F = 20: every packet delivered");
+                NS_TEST_EXPECT_MSG_EQ(ThroughTwo(*n), 0u, "F = 20: node 1 carries all");
+            }
+        }
+    }
+};
+
 class TermiteTestSuite : public TestSuite {
 public:
     TermiteTestSuite() : TestSuite("termite", Type::UNIT) {
@@ -1348,6 +1541,9 @@ public:
         AddTestCase(new OverhearTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ObserverTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DeterminismTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new AttributeDefaultsTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new AttributeInvalidTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new AttributeRunTestCase, TestCase::Duration::QUICK);
     }
 };
 

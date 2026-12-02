@@ -9,8 +9,11 @@
 // RouteDecisions into sends, deliveries and drops. Time, randomness and timers
 // are swarm-core's ports over ns-3 (Simulator::Schedule, a stream
 // AssignStreams pins), so a fixed seed gives byte-identical runs (org rule 5).
-// The protocol constants are core::Config's defaults, each sourced in
-// docs/fidelity.md; the adapter has none of its own. Written fresh on
+// The protocol constants are attributes, one per core::Config field (#100),
+// whose defaults are read from core::Config{}: each sourced in
+// docs/fidelity.md, and the adapter repeats none of them. DoInitialize builds
+// the router from the attribute values and refuses a combination a router
+// cannot run with (ConfigError). Written fresh on
 // swarm-core; the UDP port is the one AntHocNet's `termite` arm used.
 //
 // What the core decides, the adapter does:
@@ -56,10 +59,12 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace termite::core {
 class Router;
+struct Config;
 struct PacketHeader;
 }  // namespace termite::core
 
@@ -83,6 +88,13 @@ public:
     /// `neighbor`, or 0 when its table has no such cell (or the protocol has
     /// not started).
     double Pheromone(Ipv4Address destination, Ipv4Address neighbor) const;
+
+    /// Why `config` cannot run a router, or "" when it can: the checks
+    /// across fields the attributes' checkers cannot make (#100). The
+    /// eq. 4.3 weights need pheromoneFloor + threshold > 0 (a best weight of
+    /// 0 divides by 0), and pheromoneFloor <= initialPheromone <=
+    /// pheromoneCeiling.
+    static std::string ConfigError(const core::Config& config);
 
     /// A data decision this node carried out: the packet's (source, message
     /// ID), the swarm::core::RouteAction as its byte, and the next hop
@@ -128,8 +140,35 @@ private:
     void Overhear(Ptr<NetDevice> device, Ptr<const Packet> frame, uint16_t protocol,
                   const Address& from, const Address& to, NetDevice::PacketType type);
 
-    /// Attribute DeterministicMath: core::Config::deterministicMath (#259).
-    bool m_deterministicMath = true;
+    /// The core::Config the attributes name (#100); built in DoInitialize.
+    core::Config MakeConfig() const;
+
+    // The attributes, one per core::Config field (#100, #259); their
+    // defaults are core::Config{}'s, set in the constructor and GetTypeId.
+    double m_initialPheromone;
+    double m_pheromoneCeiling;
+    double m_pheromoneFloor;
+    double m_decayRate;
+    double m_decayPeriod;
+    double m_threshold;
+    double m_sensitivity;
+    double m_deposit;
+    bool m_deadEndBounce;
+    uint8_t m_dataTtl;
+    double m_rreqTimeout;
+    uint32_t m_rreqsPerRequest;
+    uint8_t m_rreqTtl;
+    uint8_t m_rrepTtl;
+    double m_helloPeriod;
+    double m_helloPhase;
+    double m_helloReplyJitter;
+    double m_seedPeriod;
+    uint8_t m_seedTtl;
+    uint32_t m_heldCapacity;
+    uint32_t m_duplicateListSize;
+    uint32_t m_depositRecordSize;
+    uint32_t m_tableCapacity;
+    bool m_deterministicMath;
     std::unique_ptr<Output> m_output;  // declared before the router: outlives it
     std::unique_ptr<core::Router> m_router;
     TracedCallback<Ipv4Address, uint32_t, uint8_t, Ipv4Address> m_dataTrace;
