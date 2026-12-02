@@ -131,35 +131,63 @@ void TestHelloOverheardReply(Checker& c) {
             "an overheard reply before the first hello: no hello");
     c.check(h.router.knows(1), "the overheard reply made its sender a neighbour");
 
-    // On a six-node line (the #260 world) the replier never hears from the
-    // overhearer until a seed or other traffic: some link is known one way
-    // only after the hello exchange, and both ways once the seeds have run
-    // (one per node per 30 s period, the first in U[0, 30 s)).
-    Network net(1);
-    for (NodeAddress n = 0; n + 1 < 6; ++n)
-        net.addLink(n, n + 1);
-    net.start();
-    const auto bothWays = [&net] {
-        bool all = true;
-        for (const auto& [a, router] : net.routers())
-            for (NodeAddress n : net.links(a))
-                all = all && router->knows(n);
-        return all;
-    };
-    net.events().runUntil(1.0);
-    int hellos = 0;
-    for (const auto& line : net.trace()) {
-        double t = 0;
-        int from = 0;
-        int action = 0;
-        if (std::sscanf(line.c_str(), "%lf %d %d", &t, &from, &action) == 3 &&
-            action == static_cast<int>(RouteAction::Broadcast))
-            ++hellos;
+    // On a six-node line (the #260 world), seeds 1 to 50, no traffic: the
+    // replier never hears from the overhearer until a seed or other traffic,
+    // so some link is known one way only after the hello exchange, and both
+    // ways once the seeds have run (one per node per 30 s period, the first
+    // in U[0, 30 s); the harness loses no frame, so every seed arrives).
+    constexpr std::uint64_t kSeeds = 50;
+    bool fewerHellos = true;
+    bool boundHolds = true;
+    std::uint64_t oneWaySeeds = 0;
+    bool seedOneOneWay = false;
+    for (std::uint64_t seed = 1; seed <= kSeeds; ++seed) {
+        Network net(seed);
+        for (NodeAddress n = 0; n + 1 < 6; ++n)
+            net.addLink(n, n + 1);
+        net.start();
+        // A link known at one end and not at the other.
+        const auto oneWay = [&net] {
+            for (const auto& [a, router] : net.routers())
+                for (NodeAddress n : net.links(a))
+                    if (router->knows(n) != net.node(n).knows(a)) return true;
+            return false;
+        };
+        const auto bothWays = [&net] {
+            bool all = true;
+            for (const auto& [a, router] : net.routers())
+                for (NodeAddress n : net.links(a))
+                    all = all && router->knows(n);
+            return all;
+        };
+        net.events().runUntil(1.0);
+        int hellos = 0;
+        for (const auto& line : net.trace()) {
+            double t = 0;
+            int from = 0;
+            int action = 0;
+            if (std::sscanf(line.c_str(), "%lf %d %d", &t, &from, &action) == 3 &&
+                action == static_cast<int>(RouteAction::Broadcast))
+                ++hellos;
+        }
+        fewerHellos = fewerHellos && hellos < 6;
+        if (oneWay()) {
+            ++oneWaySeeds;
+            seedOneOneWay = seedOneOneWay || seed == 1;
+        }
+        // Sampled: a neighbour row can decay away again later, so the bound
+        // is that every link is known both ways at some time by 31 s.
+        bool reached = bothWays();
+        for (double t = 1.05; !reached && t <= 31.0; t += 0.05) {
+            net.events().runUntil(t);
+            reached = bothWays();
+        }
+        boundHolds = boundHolds && reached;
     }
-    c.check(hellos < 6, "a six-node line: not every node sends its first hello");
-    c.check(!bothWays(), "after the hellos, a link known one way only");
-    net.events().runUntil(31.0);
-    c.check(bothWays(), "after a seed period, every link known both ways");
+    c.check(fewerHellos, "a six-node line, every seed: not every node sends its first hello");
+    c.check(seedOneOneWay && oneWaySeeds >= kSeeds / 2,
+            "at 1 s, a link known one way only (seed 1, and at least half the seeds)");
+    c.check(boundHolds, "every seed: every link known both ways at some time by 31 s");
 }
 
 void TestSeedWalk(Checker& c) {
