@@ -36,11 +36,28 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: write  # create the tag ref
+      contents: read  # reads only: the bot token creates the tag ref
     steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        timeout-minutes: 2
+        with:
+          egress-policy: audit
+      # The org bot creates the ref: github.token cannot create a ref on a
+      # commit whose .github/workflows/ differs from main's (it lacks the
+      # workflows permission), which an older commit of main often does.
+      - name: Bot token
+        id: bot
+        timeout-minutes: 2
+        uses: swarm-routing/.github/.github/actions/bot-token@125e41e005a44ec60d88b726751e9108b4c75cac # main@2026-12-02
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
       - name: Create campaign/<generation> on a commit of main
         env:
           GH_TOKEN: ${{ github.token }}
+          BOT_TOKEN: ${{ steps.bot.outputs.token }}
           REPO: ${{ github.repository }}
           GENERATION: ${{ inputs.generation }}
           REF: ${{ inputs.ref }}
@@ -53,6 +70,12 @@ jobs:
             exit 1
           fi
           tag="campaign/$GENERATION"
+          # The whole ref must be a valid git ref name too (no '..', no
+          # trailing '.' or '.lock').
+          if ! git check-ref-format "refs/tags/$tag"; then
+            echo "::error::generation '$GENERATION': refs/tags/$tag is not a valid git ref name"
+            exit 1
+          fi
 
           sha=$(gh api "repos/$REPO/commits/$REF" --jq .sha) || {
             echo "::error::ref '$REF' does not resolve to a commit"
@@ -68,9 +91,14 @@ jobs:
 
           if existing=$(gh api "repos/$REPO/git/ref/tags/$tag" --jq '[.object.type, .object.sha] | @tsv' 2>/dev/null); then
             read -r type target <<<"$existing"
-            # An annotated tag points at a tag object: follow it to its commit.
-            if [[ "$type" == "tag" ]]; then
-              target=$(gh api "repos/$REPO/git/tags/$target" --jq .object.sha)
+            # An annotated tag points at a tag object, which may point at
+            # another: follow them to the commit.
+            while [[ "$type" == "tag" ]]; do
+              read -r type target < <(gh api "repos/$REPO/git/tags/$target" --jq '[.object.type, .object.sha] | @tsv')
+            done
+            if [[ "$type" != "commit" ]]; then
+              echo "::error::$tag already exists and names a $type, not a commit"
+              exit 1
             fi
             if [[ "$target" == "$sha" ]]; then
               echo "$tag already at $sha: nothing to do"
@@ -80,6 +108,6 @@ jobs:
             exit 1
           fi
 
-          gh api "repos/$REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" --silent
+          GH_TOKEN="$BOT_TOKEN" gh api "repos/$REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" --silent
           echo "created $tag at $sha"
           echo "Created \`$tag\` at \`$sha\` (from \`$REF\`)." >> "$GITHUB_STEP_SUMMARY"
