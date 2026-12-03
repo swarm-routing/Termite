@@ -21,4 +21,4 @@ jobs:
     with:
       dual-roots: core/
       core-roots: core/
-      core-deps: swarm-routing/swarm-core@0cdb853111fbbc00b8217ed0f67c82549ad197c7:core
+      core-deps: swarm-routing/swarm-core@da601f31f88c42574b65530b8e6f8fed1f546351:core
