@@ -1,0 +1,102 @@
+# #5's run S under Amendment 1: S's four fixed-speed cells, termite and aodv,
+# seeds 1..25, re-run so S's path-length gate can be read as Amendment 1 fixes
+# it. New generation; no earlier plan is edited (anchor-miss-609a069 stays the
+# stage-1 record and is not re-scored).
+#
+# Record:
+#   - pre-registration of record: #5, comment 6757193490 (accepted
+#     2026-11-10), with the S-F10 addition of 2026-11-24 (comment 7142498594);
+#     https://github.com/swarm-routing/Termite/issues/5#issuecomment-6757193490
+#   - Amendment 1: #5, comment 7482678376 (proposed 2026-12-07, on the
+#     maintainer's decision, comment 7482511937, item 3); accepted 2026-12-07,
+#     comment 7484289895, under swarm-routing/.github#1197 (item 7):
+#     https://github.com/swarm-routing/Termite/issues/5#issuecomment-7484289895
+#   - stage 1 (anchor-miss-609a069) and the link-change manipulation check
+#     (linkchange-609a069): #59, comments 7430313400 and 7484252992.
+#   The accepted text: "The next run under Amendment 1 is a new pre-registered
+#   plan with S's cells for Termite and AODV." This is that plan.
+#
+# Cells, seeds, blocks, image: anchor-miss-609a069's S cells, unchanged.
+#   s25 s50 s125 s250   --speed=X --speedMin=X, X in {25, 50, 125, 250} m/s,
+#                       --protocols=termite,aodv (both arms in one
+#                       routing-compare invocation per seed: same cell, same
+#                       seed, same movement), seeds 1..25 in blocks of 5
+#                       (20 jobs; one 250 m/s block took about 215 min in
+#                       stage 1, under the cell's 340-minute step)
+# P and S-F10 are not re-run: P's rule has no comparator and is unchanged
+# (PASS stands from stage 1), and S-F10 has no AODV in its cells, so it cannot
+# be scored under Amendment 1 (accepted text). Stage 2's F1, T32 and ALL are
+# not part of this run.
+#
+# What changes from stage 1, and nothing else:
+#   - source_sha af48768 (main after #287), whose benchmark-cell.yml pins
+#     routing-bench at swarm-routing/sim-tools 25d3091 (#477: per-seed
+#     `hopsMean hopsN hopsDup` on every UDP ##DROPID## line; #479: ##ROUTE##
+#     for arms with their own header after UDP, Termite included). Nothing
+#     under core/ or ns3/ differs between 609a069 and af48768, so the arm's
+#     code is stage 1's; the dependency set is swarm-core@8181a491 (swarm-
+#     adapter-ns3 v2.2.4, as stage 1) and routing-bench@25d3091; the
+#     reusable cell is 01ca90d (org-sync refresh, was b519fbe in stage 1).
+#   - freeze: true: the cells run at the tag campaign/<generation>, so a
+#     dependency bump merged on main while ~72 runner-hours are in flight
+#     cannot reach the later cells. Agent sessions cannot create tags: the
+#     maintainer dispatches .github/workflows/campaign-tag.yml with this
+#     generation and ref af4876819e23081cb8c0b14b7d20a4bd5d1e90e4 (source_sha,
+#     whose benchmark-cell.yml names the dependencies above) before the first
+#     `dispatch`, which then adopts the tag. `ref` is that commit, not `main`,
+#     so a later commit on main cannot make the tag disagree with `ref`.
+#
+# Reading, fixed now (Amendment 1; every other rule of #5 unchanged):
+#   Hops per seed: the delivered-data hop mean of each arm, read per seed from
+#   the cells: ##ROUTE## hopsMean (now written for termite too), cross-checked
+#   against ##DROPID## hopsMean
+#   (`bench_parse --get hopsMean --from dropid --proto <arm> CELL`); a seed
+#   where the two disagree is reported. No reconstruction from ##COMMON## is
+#   needed for this run.
+#   d_i(v) = hops_termite(i, v) - hops_aodv(i, v), paired by seed in a cell.
+#   DiD = mean d(250) - mean d(25), Welch across the two speeds,
+#   Welch-Satterthwaite df, 95 % CI (stats_util.t975); no pairing across
+#   speeds (#5 "Decision rule" item 3).
+#   Hops gate: PASS if the DiD CI is above 0, WRONG-WAY if below 0, MISS
+#   otherwise. It replaces, for S's hop metric only, termite's own 250 - 25
+#   m/s hops contrast and the hop half of WRONG-WAY.
+#   PDR gate (unchanged): termite's own 250 - 25 m/s Welch PDR contrast, CI
+#   below 0. S PASS = both gates; WRONG-WAY = either metric opposite with its
+#   CI excluding 0; MISS = anything else; #5's outcome table reads it.
+#   Manipulation check (unchanged): AODV's PDR falls 25 -> 250 m/s with its
+#   CI excluding 0 (Table 4.2's link-change rate already holds on these cells,
+#   linkchange-609a069).
+#   Reported, not gated: each arm's own 250 - 25 m/s hops contrast, per-speed
+#   means, and the TTL/MAC terminal-fate shares where ##DROPID## carries them.
+#   No top-up after looking. The verdict comes from tools/bench/
+#   anchor_miss_verdict.py with the Amendment 1 gate behind its flag (#5:
+#   "a separate PR, with a self-test"), never by hand.
+#
+#   P=tools/bench/campaigns/anchor-s-amend1-af48768.yaml
+#   C="python3 ../sim-tools/python/ns3_tool/campaign.py"
+#   $C plan $P
+#   # the maintainer: campaign-tag.yml generation=anchor-s-amend1-af48768 ref=af4876819e23081cb8c0b14b7d20a4bd5d1e90e4
+#   $C dispatch $P --cap 4      # on the maintainer's word only
+#   $C collect $P --out .campaign/anchor-s-amend1-af48768/cells
+generation: anchor-s-amend1-af48768
+ref: af4876819e23081cb8c0b14b7d20a4bd5d1e90e4
+source_sha: af4876819e23081cb8c0b14b7d20a4bd5d1e90e4
+repo: swarm-routing/Termite
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+control: termite
+freeze: true
+image: ghcr.io/swarm-routing/ns3-dev@sha256:5585a93c5cea1980592539e2d26a4e111e0ff4b0cc63b3dfd6ea5de459d80d3f
+
+arms:
+  termite: ""
+
+cells:
+  s25: {workflow: benchmark-cell.yml, blocks: [1, 6, 11, 16, 21], inputs: {harness: routing-compare, args: "--scenario=paper --runs=5 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=25 --speedMin=25 --protocols=termite,aodv"}}
+  s50: {workflow: benchmark-cell.yml, blocks: [1, 6, 11, 16, 21], inputs: {harness: routing-compare, args: "--scenario=paper --runs=5 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=50 --speedMin=50 --protocols=termite,aodv"}}
+  s125: {workflow: benchmark-cell.yml, blocks: [1, 6, 11, 16, 21], inputs: {harness: routing-compare, args: "--scenario=paper --runs=5 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=125 --speedMin=125 --protocols=termite,aodv"}}
+  s250: {workflow: benchmark-cell.yml, blocks: [1, 6, 11, 16, 21], inputs: {harness: routing-compare, args: "--scenario=paper --runs=5 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=250 --speedMin=250 --protocols=termite,aodv"}}
+
+jobs:
+  - {arms: [termite], cells: "*"}
