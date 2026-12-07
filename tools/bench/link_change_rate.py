@@ -15,7 +15,9 @@ Input: the collected cells of that plan (`ns3-campaign collect --out`), one
 per speed, each a routing-compare results.txt that also holds the ns-2
 setdest trace routing-bench writes with `--dumpTrace=/dev/stdout`
 (`$node_(i) set X_ ...` and `$ns_ at t "$node_(i) setdest x y speed"`, every
-leg written when it ends, 17 significant digits), and its `##ARGS##` line,
+leg written when it ends, and each leg still under way at the stop written
+then, to its position at `--time`, by the writer's own end-of-run step; 17
+significant digits), and its `##ARGS##` line,
 from which the field time (`--time`) and the range (`--range`) are read.
 
 A link is a node pair within the range (`--propagation=range`: the
@@ -101,7 +103,7 @@ def track(p0, legs, t_end):
 
 def crossings(a, b, rng, t_end):
     """Range crossings of two tracks' distance over (0, t_end]."""
-    r2, n, i, j, t = rng * rng, 0, 0, 0, 0.0
+    r2, n, i, j, t, state = rng * rng, 0, 0, 0, 0.0, None
     while i < len(a) and j < len(b) and t < t_end:
         sa, sb = a[i], b[j]
         t1 = min(sa[1], sb[1], t_end)
@@ -111,11 +113,23 @@ def crossings(a, b, rng, t_end):
             vx, vy = sa[4] - sb[4], sa[5] - sb[5]
             qa, qb, qc = vx * vx + vy * vy, 2 * (dx * vx + dy * vy), dx * dx + dy * dy - r2
             disc = qb * qb - 4 * qa * qc
+            cuts = [0.0]
             if qa > 0 and disc > 0:
                 s = math.sqrt(disc)
-                for root in ((-qb - s) / (2 * qa), (-qb + s) / (2 * qa)):
-                    if 0 < root <= t1 - t:
+                cuts += sorted(
+                    r for r in ((-qb - s) / (2 * qa), (-qb + s) / (2 * qa)) if 0 < r < t1 - t
+                )
+            cuts.append(t1 - t)
+            # The link's state on each piece between roots, read at its midpoint: a change is
+            # a state that differs from the one before, so a touch of the range (a tangent
+            # pass, or a waypoint exactly on it) changes nothing.
+            for lo, hi in zip(cuts, cuts[1:]):
+                if hi > lo:
+                    m = (lo + hi) / 2
+                    now = qa * m * m + qb * m + qc < 0
+                    if state is not None and now != state:
                         n += 1
+                    state = now
             t = t1
         if sa[1] <= t:
             i += 1
@@ -196,6 +210,10 @@ def self_test():
     legs2 = {1: [(0.0, 400.0, 0.0, 100.0), (5.0, 100.0, 0.0, 100.0)]}
     assert changes(back, legs2, 250.0, 20.0) == (2, 2), changes(back, legs2, 250.0, 20.0)
     assert changes(back, {1: [(0.0, 400.0, 0.0, 100.0)]}, 250.0, 20.0) == (2, 1)
+    # A waypoint exactly on the range, then back: never out of range, no change (#286 review).
+    touch = {0: [0.0, 0.0], 1: [100.0, 0.0]}
+    legs3 = {1: [(0.0, 250.0, 0.0, 100.0), (1.5, 100.0, 0.0, 100.0)]}
+    assert changes(touch, legs3, 250.0, 20.0) == (2, 0), changes(touch, legs3, 250.0, 20.0)
     # The trace cut at t_end: a crossing after it is not counted.
     assert changes(start, legs, 250.0, 5.0) == (2, 1)
     # Steady-state sanity on the check's own reading: 8 rho r v / pi on Table 4.2's scenario.
