@@ -64,10 +64,38 @@ counters exist only on the arms the harness tracks packet fates for
 measured, with the job-level ``# drops`` values (one line per job, no
 per-seed value, no CI) next to it.
 
+Amendment 1 (``--amendment 1``). #5's Amendment 1
+(https://github.com/swarm-routing/Termite/issues/5#issuecomment-7482678376,
+accepted 2026-12-07 in comment 7484289895) replaces, for S's hop metric only,
+Termite's own 250 - 25 m/s hops contrast by a difference-in-differences: per
+seed i at speed v, d_i(v) = hops_termite(i, v) - hops_aodv(i, v), the two arms
+paired by seed in one cell; DiD = mean d(250) - mean d(25), Welch across the
+two speeds (95 % CI, Welch-Satterthwaite df, ``stats_util.t975``). The hops
+gate passes with the CI above 0, is WRONG-WAY with it below 0, and misses
+otherwise; the PDR gate, PASS = both gates, WRONG-WAY = either opposite, and
+the manipulation check are unchanged. It applies only to runs dispatched after
+its acceptance (``anchor-s-amend1-af48768``, S's four cells, termite and
+aodv), so the flag reads S's cells alone and never re-scores stage 1; without
+the flag nothing above changes. Hops per seed are ``##ROUTE##``'s
+``hopsMean``, cross-checked against the seed's ``##DROPID##`` ``hopsMean=``
+(sim-tools#476/#477, read with ``bench_parse.parse_dropid``, the reader of
+``bench_parse --get hopsMean --from dropid``): the harness prints both from
+one value to four decimals, so a seed where they disagree stops the reading
+with an error naming every such seed. A seed with no ``##ROUTE##`` row takes
+``##DROPID##``'s value (Amendment 1: the per-seed value of sim-tools#476); a
+seed with no ``##DROPID##`` ``hopsMean`` has no gated hops (coverage). The
+``##COMMON##`` reconstruction is not used. P is not re-run: its stage-1
+verdict (PASS, #59) selects the outcome-table row.
+
 Usage:
     python3 -I tools/bench/anchor_miss_verdict.py --sim-tools ../sim-tools/python \\
         --cells .campaign/anchor-miss-609a069/cells --generation anchor-miss-609a069
+    python3 -I tools/bench/anchor_miss_verdict.py --sim-tools ../sim-tools/python --amendment 1 \\
+        --cells .campaign/anchor-s-amend1-af48768/cells --generation anchor-s-amend1-af48768
     python3 -I tools/bench/anchor_miss_verdict.py --sim-tools ../sim-tools/python --self-test
+
+The self-test needs a sim-tools at swarm-routing/sim-tools 25d3091 or later
+(``bench_parse.parse_dropid``).
 """
 
 import argparse
@@ -628,13 +656,199 @@ def prov_lines(provs):
     return out
 
 
+# --- Amendment 1 (#5, comment 7482678376, accepted 7484289895) ----------------
+
+AMEND1_GENERATION = "anchor-s-amend1-af48768"
+# P is not re-run under Amendment 1: its stage-1 verdict (anchor-miss-609a069,
+# #59, comment 7430313400) stands and selects the outcome-table row.
+STAGE1_P = "PASS"
+# ##ROUTE## and ##DROPID## print hopsMean from one value to 4 decimals
+# (sim-tools docs/markers.md), so they are equal where both are written; half a
+# unit of the last digit absorbs float parsing only.
+ROUTE_DROPID_TOL = 0.00005
+
+
+def amend1_hops(arms, dropid):
+    """Amendment 1's per-seed hops, set in place on parse_cell's rows; the disagreements.
+
+    A seed's ##DROPID## hopsMean is required. With a ##ROUTE## row the gated
+    value is ##ROUTE##'s, which must equal it (else the seed is returned as
+    (arm, seed, route, dropid)); without one it is ##DROPID##'s. The
+    ##COMMON## reconstruction parse_cell may have set is dropped.
+    """
+    bad = []
+    for arm, rows in arms.items():
+        for seed, row in rows.items():
+            tok = dropid.get(arm, {}).get(seed, {}).get("hopsMean")
+            d = None if tok is None else float(tok)
+            if d is None:
+                row.pop("hops", None)
+                row.pop("hops_src", None)
+            elif row.get("hops_src") == "ROUTE":
+                if abs(row["hops"] - d) > ROUTE_DROPID_TOL:
+                    bad.append((arm, seed, row["hops"], d))
+                row["hops_src"] = "ROUTE=DROPID"
+            else:
+                row["hops"], row["hops_src"] = d, "DROPID"
+            row["hops_ok"] = "hops" in row
+    return bad
+
+
+def load_amend1(cells_dir, generation, bp):
+    """S's four cells only; stops on any ##ROUTE## / ##DROPID## disagreement."""
+    if not hasattr(bp, "parse_dropid"):
+        sys.exit(
+            "anchor_miss_verdict: --amendment 1 needs bench_parse.parse_dropid "
+            "(swarm-routing/sim-tools 25d3091 or later)"
+        )
+    cells, drops, provs, bad = {}, {}, [], []
+    for name, _ in S_CELLS:
+        f = os.path.join(cells_dir, f"{name}-{generation}.txt")
+        if not os.path.isfile(f):
+            sys.exit(f"anchor_miss_verdict: missing cell {f}")
+        with open(f, encoding="utf-8") as fh:
+            text = fh.read()
+        arms, dr, prov, _, _ = parse_cell(text, bp)
+        bad += [(name, *b) for b in amend1_hops(arms, bp.parse_dropid(text))]
+        cells[name], drops[name] = arms, dr
+        provs += prov
+    if bad:
+        sys.exit(
+            "anchor_miss_verdict: ##ROUTE## and ##DROPID## hopsMean disagree on "
+            f"{len(bad)} seed(s) (Amendment 1's cross-check); no verdict is read:\n"
+            + "\n".join(
+                f"  {n} {a} seed {s}: ##ROUTE## {r:.4f}, ##DROPID## {d:.4f}"
+                for n, a, s, r, d in bad
+            )
+        )
+    return cells, drops, provs
+
+
+def coverage_amend1(cells):
+    """What keeps S from its registered sample under Amendment 1 (empty = complete)."""
+    want, why = set(SEEDS["S"]), []
+    for name, _ in S_CELLS:
+        for arm in ("termite", "aodv"):
+            rows = cells.get(name, {}).get(arm, {})
+            got = set(rows)
+            if got != want:
+                miss, extra = sorted(want - got), sorted(got - want)
+                why.append(
+                    f"{name} {arm}: seeds missing {miss or '-'}, unregistered {extra or '-'}"
+                )
+            no_pdr = sorted(s for s in got & want if "pdr" not in rows[s])
+            no_hops = sorted(s for s in got & want if "hops" not in rows[s])
+            if no_pdr:
+                why.append(f"{name} {arm}: no pdr on seeds {no_pdr}")
+            if no_hops:
+                why.append(f"{name} {arm}: no ##DROPID## hopsMean on seeds {no_hops}")
+    return why
+
+
+def gate(w, up):
+    """One gate on a Welch contrast: PASS in the registered direction (up: CI above 0)."""
+    if w is None:
+        return "UNDECIDED"
+    lo, hi = (w[1], w[2]) if up else (-w[2], -w[1])
+    if lo > 0:
+        return "PASS"
+    if hi < 0:
+        return "WRONG-WAY"
+    return "MISS"
+
+
+def paired_diffs(cell, metric):
+    """termite - aodv per seed, over the seeds both arms have the metric on."""
+    t, a = cell.get("termite", {}), cell.get("aodv", {})
+    return [
+        t[s][metric] - a[s][metric]
+        for s in sorted(set(t) & set(a))
+        if metric in t[s] and metric in a[s]
+    ]
+
+
+def read_amend1(cells, drops, su):
+    out = []
+    r = Reading(cells, su, out)
+    r.drops = drops
+    why = coverage_amend1(cells)
+    p = r.p
+    src = [
+        row.get("hops_src", "-")
+        for c in cells.values()
+        for rows in c.values()
+        for row in rows.values()
+    ]
+    p(
+        f"hopsMean source (Amendment 1): ##ROUTE## confirmed by ##DROPID## on {src.count('ROUTE=DROPID')} seed(s), "
+        f"##DROPID## alone (no ##ROUTE## row) on {src.count('DROPID')}, none on {src.count('-')}; 0 disagreeing"
+    )
+    p()
+    p("Seeds")
+    for name, _ in S_CELLS:
+        for arm in ("termite", "aodv"):
+            r.seeds_line(name, cells[name], arm, SEEDS["S"])
+    p()
+    p("Coverage (the registered sample: both arms on exactly seeds 1..25, pdr and hops on each)")
+    p(f"  S: {'complete' if not why else 'INCOMPLETE, verdict ' + UNAVAILABLE}")
+    for w in why:
+        p(f"    {w}")
+    p()
+
+    lo, hi = cells["s25"], cells["s250"]
+    p(
+        "S under Amendment 1: fixed speed (--speedMin = --speed), default Sensitivity; 250 - 25 m/s, Welch"
+    )
+    for arm in ("termite", "aodv"):
+        r.per_speed(S_CELLS, arm)
+    wp = welch(values(lo, "termite", "pdr"), values(hi, "termite", "pdr"), su)
+    wd = welch(paired_diffs(lo, "hops"), paired_diffs(hi, "hops"), su)
+    s_v = UNAVAILABLE if why else rule(wp, wd)
+    p(f"  PDR gate, termite 250 - 25 m/s (CI below 0): {fmt_ci(wp)} pp -> {gate(wp, False)}")
+    p(
+        "  hops gate, DiD of termite - aodv paired by seed, 250 - 25 m/s (CI above 0): "
+        f"{fmt_ci(wd, 3)} -> {gate(wd, True)}"
+    )
+    tail = " (incomplete sample, see Coverage)" if why else ""
+    p(f"  S 250-25 under Amendment 1: {s_v}{tail}")
+    p("  reported, not gated: each arm's own 250 - 25 m/s hops contrast")
+    for arm in ("termite", "aodv"):
+        w = welch(values(lo, arm, "hops"), values(hi, arm, "hops"), su)
+        p(f"    {arm}: hops Δ {fmt_ci(w, 3)}")
+    p("  reported, not gated: Termite - AODV paired by seed")
+    for name, speed in S_CELLS:
+        for metric, nd in (("pdr", 2), ("hops", 3)):
+            r.paired(f"{speed:>4} m/s", cells[name], metric, nd)
+    for name, _ in (S_CELLS[0], S_CELLS[-1]):
+        for arm in ("termite", "aodv"):
+            r.shares(name, cells[name], arm)
+    p()
+
+    a_p = welch(values(lo, "aodv", "pdr"), values(hi, "aodv", "pdr"), su)
+    manip = s_v != UNAVAILABLE and a_p is not None and a_p[2] < 0
+    mtxt = UNAVAILABLE if s_v == UNAVAILABLE else ("YES" if manip else "NO")
+    p("Verdicts (Amendment 1)")
+    p(f"  anchor rule, S (termite, 250 - 25 m/s; Amendment 1's hops gate): {s_v}")
+    p(f"  manipulation check, AODV PDR in S falls with CI excluding 0: {mtxt} ({fmt_ci(a_p)} pp)")
+    p(
+        "  manipulation check, link-state-change rate against Table 4.2: read on linkchange-609a069 "
+        "(#59, comment 7484252992), not re-measured in these cells"
+    )
+    p(f"  P: {STAGE1_P}, stage 1's verdict (anchor-miss-609a069, #59), not re-run")
+    p("  S-F10: not scored under Amendment 1 (no AODV in its cells); stage 1 is not re-scored")
+    p()
+    p(f"  #5 outcome table: {outcome_row(s_v, STAGE1_P, manip)}")
+    return out
+
+
 # --- self-test ---------------------------------------------------------------
 
 
-def _fixture_cell(arms, seeds, pdr, hops, route_arms=(), paths_shift=None):
+def _fixture_cell(arms, seeds, pdr, hops, route_arms=(), paths_shift=None, dropid=None):
     """One job per arm. paths_shift: {arm: shift} of the job's '# paths' hopsMean
     from the per-seed values (a duplicate delivery the reconstruction misses);
-    an arm missing from it gets no '# paths' line."""
+    an arm missing from it gets no '# paths' line. dropid: {arm: [hopsMean per
+    seed]}, one ##DROPID## line per seed (none by default)."""
     if paths_shift is None:
         paths_shift = {a: 0.0 for a in arms}
     lines = []
@@ -647,6 +861,10 @@ def _fixture_cell(arms, seeds, pdr, hops, route_arms=(), paths_shift=None):
             lines.append(f"##COMMON## {s} {arm} {n_self} {n_c} 500.0 30.0 900.0 2.000 {hs:.6f}")
             if arm in route_arms:
                 lines.append(f"##ROUTE## {s} {arm} 1.0 2.0 0 0.3 2.0 100 {hv:.4f} {hv:.4f}")
+            if dropid and arm in dropid:
+                lines.append(
+                    f"##DROPID## {s} {arm} hopTx=0 hopsMean={dropid[arm][i]:.4f} hopsN=100"
+                )
     for arm in arms:
         if arm in paths_shift:
             hm = mean(hops[arm][: len(seeds)]) + paths_shift[arm]
@@ -723,6 +941,110 @@ def _fixture_run(bp, su, aodv_falls=True, s250_seeds=26, s250_shift=None):
         cells, drops, _, checks, jobs = load(d, gen, bp)
         text = "\n".join(read(cells, drops, su, checks, jobs))
     return cells, checks, jobs, text
+
+
+def _amend1_run(
+    bp, su, t_fall, a_fall, route_arms=("termite", "aodv"), mismatch=None, no_dropid=None
+):
+    """Write S's four cells for Amendment 1, read them; the reading's text.
+
+    termite's PDR falls 10 pp, AODV's 12 pp; each arm's hops fall by t_fall /
+    a_fall from 25 to 250 m/s, with per-seed noise that differs between the
+    arms. mismatch: (cell, arm, seed) whose ##DROPID## hopsMean is 0.01 off
+    ##ROUTE##'s; no_dropid: (cell, arm) written without ##DROPID## lines."""
+    gen = "selftest-amend1"
+    lo = [30.0 + (i % 5) * 0.4 for i in range(25)]
+    with tempfile.TemporaryDirectory() as d:
+        for name, sp in S_CELLS:
+            k = (sp - 25) / 225
+            hops = {
+                "termite": [2.5 - t_fall * k + (i % 3) * 0.05 for i in range(25)],
+                "aodv": [2.6 - a_fall * k + (i % 4) * 0.05 for i in range(25)],
+            }
+            drop = {a: list(v) for a, v in hops.items()}
+            if mismatch and mismatch[0] == name:
+                drop[mismatch[1]][mismatch[2] - 1] += 0.01
+            if no_dropid and no_dropid[0] == name:
+                del drop[no_dropid[1]]
+            text = _fixture_cell(
+                ("termite", "aodv"),
+                list(range(1, 26)),
+                {"termite": [x - 10 * k for x in lo], "aodv": [x + 10 - 12 * k for x in lo]},
+                hops,
+                route_arms=route_arms,
+                dropid=drop,
+            )
+            with open(os.path.join(d, f"{name}-{gen}.txt"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+        cells, drops, _ = load_amend1(d, gen, bp)
+        return "\n".join(read_amend1(cells, drops, su))
+
+
+def _self_test_amend1(bp, su):
+    # PASS: termite's hops fall less than AODV's (DiD +0.9), though they fall.
+    text = _amend1_run(bp, su, 0.5, 1.4)
+    _has(
+        text,
+        [
+            "##ROUTE## confirmed by ##DROPID## on 200 seed(s)",
+            "S: complete",
+            "PDR gate, termite 250 - 25 m/s (CI below 0): -10.00",
+            "hops gate, DiD of termite - aodv paired by seed, 250 - 25 m/s (CI above 0): +0.900",
+            "S 250-25 under Amendment 1: PASS",
+            "    termite: hops Δ -0.500",
+            "anchor rule, S (termite, 250 - 25 m/s; Amendment 1's hops gate): PASS",
+            "manipulation check, AODV PDR in S falls with CI excluding 0: YES",
+            "#5 outcome table: S PASS, P PASS: H3",
+        ],
+        absent=(UNAVAILABLE, "WRONG-WAY", "P: complete", "S-F10 250-25"),
+    )
+    # The same with AODV's hops from ##DROPID## alone (no ##ROUTE## row).
+    text = _amend1_run(bp, su, 0.5, 1.4, route_arms=("termite",))
+    _has(text, ["on 100 seed(s), ##DROPID## alone (no ##ROUTE## row) on 100", "-> PASS"])
+    # WRONG-WAY: termite's hops fall more than AODV's (DiD -0.9).
+    text = _amend1_run(bp, su, 1.4, 0.5)
+    _has(
+        text,
+        [
+            "(CI above 0): -0.900",
+            "-> WRONG-WAY",
+            "S 250-25 under Amendment 1: WRONG-WAY",
+            "#5 outcome table: WRONG-WAY: an arm defect",
+        ],
+        absent=("S 250-25 under Amendment 1: PASS",),
+    )
+    # MISS: both arms' hops fall alike, so d(v) is the same at both speeds.
+    text = _amend1_run(bp, su, 1.0, 1.0)
+    _has(
+        text,
+        [
+            "(CI above 0): +0.000",
+            "S 250-25 under Amendment 1: MISS",
+            "#5 outcome table: S MISS, P PASS",
+        ],
+    )
+    # No ##DROPID## hopsMean for termite at 250 m/s: no gated hops, UNAVAILABLE.
+    text = _amend1_run(bp, su, 0.5, 1.4, no_dropid=("s250", "termite"))
+    _has(
+        text,
+        [
+            "none on 25",
+            "s250 termite: no ##DROPID## hopsMean on seeds [1, 2,",
+            "S: INCOMPLETE, verdict UNAVAILABLE",
+            "anchor rule, S (termite, 250 - 25 m/s; Amendment 1's hops gate): UNAVAILABLE",
+            "#5 outcome table: no registered outcome",
+        ],
+    )
+    # ##ROUTE## and ##DROPID## disagree on one seed: the reading stops, loudly.
+    try:
+        _amend1_run(bp, su, 0.5, 1.4, mismatch=("s125", "aodv", 7))
+    except SystemExit as e:
+        msg = str(e.code)
+        assert "disagree on 1 seed(s)" in msg and "s125 aodv seed 7:" in msg, msg
+    else:
+        raise AssertionError("self-test: a ##ROUTE##/##DROPID## mismatch did not stop the reading")
+    assert gate((1, 0.1, 2, 9), True) == "PASS" and gate((1, 0.1, 2, 9), False) == "WRONG-WAY"
+    assert gate((-1, -2, -0.1, 9), False) == "PASS" and gate((0, -1, 1, 9), True) == "MISS"
 
 
 def _has(text, items, absent=()):
@@ -852,6 +1174,7 @@ def self_test(bp, su):
     assert rule((-1, -2, 0.1, 9), (1, 0.1, 2, 9)) == "MISS"
     w = welch([1.0, 2.0, 3.0], [2.0, 4.0, 6.0], su)
     assert abs(w[0] - 2.0) < 1e-12 and abs(w[3] - 2.94117647) < 1e-6, w
+    _self_test_amend1(bp, su)
     print("anchor_miss_verdict self-test: OK")
 
 
@@ -859,7 +1182,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--sim-tools", required=True, help="swarm-routing/sim-tools' python/ directory")
     ap.add_argument("--cells", help="the collected cells (ns3-campaign collect --out)")
-    ap.add_argument("--generation", default="anchor-miss-609a069")
+    ap.add_argument(
+        "--generation",
+        help=f"default anchor-miss-609a069; with --amendment 1, {AMEND1_GENERATION}",
+    )
+    ap.add_argument(
+        "--amendment",
+        choices=["1"],
+        help="read S's cells with #5's Amendment 1 hops gate (comment 7482678376); never stage 1",
+    )
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args(argv)
     bp, su = load_readers(a.sim_tools)
@@ -868,6 +1199,18 @@ def main(argv=None):
         return 0
     if not a.cells:
         ap.error("--cells is required (or --self-test)")
+    if a.amendment == "1":
+        gen = a.generation or AMEND1_GENERATION
+        cells, drops, provs = load_amend1(a.cells, gen, bp)
+        print(
+            f"anchor-miss S reading under #5's Amendment 1, generation {gen} "
+            "(comment 7482678376, accepted in comment 7484289895)"
+        )
+        for line in prov_lines(provs):
+            print(line)
+        print("\n".join(read_amend1(cells, drops, su)))
+        return 0
+    a.generation = a.generation or "anchor-miss-609a069"
     cells, drops, provs, checks, jobs = load(a.cells, a.generation, bp)
     print(f"anchor-miss stage-1 reading, generation {a.generation} (#5's rule; #59)")
     for line in prov_lines(provs):
