@@ -1,0 +1,56 @@
+# #5's link-state-change manipulation check (H2, "Manipulation check"), stage 2
+# of the anchor-miss runs: the maintainer's decision of 2026-12-07 on #5
+# (https://github.com/swarm-routing/Termite/issues/5#issuecomment-7482511937,
+# item 2; swarm-routing/.github#1197 decision 7). The pre-registration
+# (https://github.com/swarm-routing/Termite/issues/5#issuecomment-6757193490)
+# reads "the link-state-change rate per node per second, computed from
+# `--dumpTrace` of seed 1 at each speed (geometry at 250 m). It should approach
+# Table 4.2's 1.18, 2.41, 5.88 and 11.25 at 25, 50, 125 and 250 m/s. It is
+# reported, and a gap of more than 25 % is flagged." Stage 1
+# (anchor-miss-609a069, #59) did not write the trace. New generation; no
+# earlier plan is edited.
+#
+# Each cell is S's cell of anchor-miss-609a069 at the same source_sha, image
+# and dependencies, with three changes:
+#   --runs=1 --firstRun=1      seed 1 only, the seed #5 names
+#   --protocols=aodv           one arm: movement is the same in every arm on a
+#                              seed (routing-bench's TraceDump comment, #352),
+#                              and AODV is the cheaper arm. Its ##RUN## row for
+#                              seed 1 must equal stage 1's aodv seed-1 row of
+#                              the same cell: that check is reported with the
+#                              reading and shows the trace is S's seed 1.
+#   --dumpTrace=/dev/stdout    the ns-2 setdest trace into results.txt, the
+#                              only file the reusable cell uploads; the reader
+#                              takes the $node_/$ns_ lines and ignores the rest
+# The rate is read by tools/bench/link_change_rate.py, whose docstring fixes
+# the reading before any trace exists: E / (N T), each range crossing of a
+# node pair counted once (2E / (N T) reported beside it), over the whole
+# 600 s, range 250 m (--propagation=range).
+#
+#   P=tools/bench/campaigns/linkchange-609a069.yaml
+#   C="python3 ../sim-tools/python/ns3_tool/campaign.py"
+#   $C plan $P
+#   $C dispatch $P --cap 4 --dispatcher rest
+#   $C collect $P --out .campaign/linkchange-609a069/cells --dispatcher rest
+#   python3 -I tools/bench/link_change_rate.py --cells .campaign/linkchange-609a069/cells
+generation: linkchange-609a069
+ref: main
+source_sha: 609a0699ceb66a2fa564f427ce09611287a59619
+repo: swarm-routing/Termite
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+control: aodv
+image: ghcr.io/swarm-routing/ns3-dev@sha256:5585a93c5cea1980592539e2d26a4e111e0ff4b0cc63b3dfd6ea5de459d80d3f
+
+arms:
+  aodv: ""
+
+cells:
+  lc25: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --runs=1 --firstRun=1 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=25 --speedMin=25 --protocols=aodv --dumpTrace=/dev/stdout"}}
+  lc50: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --runs=1 --firstRun=1 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=50 --speedMin=50 --protocols=aodv --dumpTrace=/dev/stdout"}}
+  lc125: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --runs=1 --firstRun=1 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=125 --speedMin=125 --protocols=aodv --dumpTrace=/dev/stdout"}}
+  lc250: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --runs=1 --firstRun=1 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=250 --speedMin=250 --protocols=aodv --dumpTrace=/dev/stdout"}}
+
+jobs:
+  - {arms: [aodv], cells: "*"}
