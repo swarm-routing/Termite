@@ -702,8 +702,11 @@ def load_amend1(cells_dir, generation, bp):
             "(swarm-routing/sim-tools 25d3091 or later)"
         )
     cells, drops, provs, bad = {}, {}, [], []
+    base = os.path.realpath(cells_dir)
     for name, _ in S_CELLS:
-        f = os.path.join(cells_dir, f"{name}-{generation}.txt")
+        f = os.path.realpath(os.path.join(base, f"{name}-{generation}.txt"))
+        if not f.startswith(base + os.sep):
+            sys.exit(f"anchor_miss_verdict: cell {name}-{generation}.txt is outside {base}")
         if not os.path.isfile(f):
             sys.exit(f"anchor_miss_verdict: missing cell {f}")
         with open(f, encoding="utf-8") as fh:
