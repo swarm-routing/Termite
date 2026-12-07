@@ -75,4 +75,4 @@ jobs:
       modules: termite=ns3
       dependencies: |
         swarm-core=swarm-routing/swarm-adapter-ns3@8181a491cff4dbde8b0fdd7b11278fc022b0a172
-        routing-bench=swarm-routing/ns3-tools@3d279b83392a00288050574cee4288f30205658b:ns3/routing-bench
+        routing-bench=swarm-routing/ns3-tools@25d3091d6085b86c27e5f8836c339f741a3445da:ns3/routing-bench
