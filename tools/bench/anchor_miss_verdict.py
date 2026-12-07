@@ -673,8 +673,10 @@ def amend1_hops(arms, dropid):
 
     A seed's ##DROPID## hopsMean is required. With a ##ROUTE## row the gated
     value is ##ROUTE##'s, which must equal it (else the seed is returned as
-    (arm, seed, route, dropid)); without one it is ##DROPID##'s. The
-    ##COMMON## reconstruction parse_cell may have set is dropped.
+    (arm, seed, route, dropid)); without one it is ##DROPID##'s. A non-finite
+    value (nan, inf) on either line is returned the same way (route None when
+    the seed has no ##ROUTE## row). The ##COMMON## reconstruction parse_cell
+    may have set is dropped.
     """
     bad = []
     for arm, rows in arms.items():
@@ -685,10 +687,13 @@ def amend1_hops(arms, dropid):
                 row.pop("hops", None)
                 row.pop("hops_src", None)
             elif row.get("hops_src") == "ROUTE":
-                if abs(row["hops"] - d) > ROUTE_DROPID_TOL:
-                    bad.append((arm, seed, row["hops"], d))
+                r = row["hops"]
+                if not (math.isfinite(r) and math.isfinite(d)) or abs(r - d) > ROUTE_DROPID_TOL:
+                    bad.append((arm, seed, r, d))
                 row["hops_src"] = "ROUTE=DROPID"
             else:
+                if not math.isfinite(d):
+                    bad.append((arm, seed, None, d))
                 row["hops"], row["hops_src"] = d, "DROPID"
             row["hops_ok"] = "hops" in row
     return bad
@@ -717,10 +722,10 @@ def load_amend1(cells_dir, generation, bp):
         provs += prov
     if bad:
         sys.exit(
-            "anchor_miss_verdict: ##ROUTE## and ##DROPID## hopsMean disagree on "
+            "anchor_miss_verdict: ##ROUTE## and ##DROPID## hopsMean disagree, or are not finite, on "
             f"{len(bad)} seed(s) (Amendment 1's cross-check); no verdict is read:\n"
             + "\n".join(
-                f"  {n} {a} seed {s}: ##ROUTE## {r:.4f}, ##DROPID## {d:.4f}"
+                f"  {n} {a} seed {s}: ##ROUTE## {'-' if r is None else f'{r:.4f}'}, ##DROPID## {d:.4f}"
                 for n, a, s, r, d in bad
             )
         )
@@ -953,7 +958,7 @@ def _amend1_run(
 
     termite's PDR falls 10 pp, AODV's 12 pp; each arm's hops fall by t_fall /
     a_fall from 25 to 250 m/s, with per-seed noise that differs between the
-    arms. mismatch: (cell, arm, seed) whose ##DROPID## hopsMean is 0.01 off
+    arms. mismatch: (cell, arm, seed, delta) whose ##DROPID## hopsMean is delta off
     ##ROUTE##'s; no_dropid: (cell, arm) written without ##DROPID## lines."""
     gen = "selftest-amend1"
     lo = [30.0 + (i % 5) * 0.4 for i in range(25)]
@@ -966,7 +971,7 @@ def _amend1_run(
             }
             drop = {a: list(v) for a, v in hops.items()}
             if mismatch and mismatch[0] == name:
-                drop[mismatch[1]][mismatch[2] - 1] += 0.01
+                drop[mismatch[1]][mismatch[2] - 1] += mismatch[3]
             if no_dropid and no_dropid[0] == name:
                 del drop[no_dropid[1]]
             text = _fixture_cell(
@@ -1038,14 +1043,29 @@ def _self_test_amend1(bp, su):
             "#5 outcome table: no registered outcome",
         ],
     )
-    # ##ROUTE## and ##DROPID## disagree on one seed: the reading stops, loudly.
-    try:
-        _amend1_run(bp, su, 0.5, 1.4, mismatch=("s125", "aodv", 7))
-    except SystemExit as e:
-        msg = str(e.code)
-        assert "disagree on 1 seed(s)" in msg and "s125 aodv seed 7:" in msg, msg
-    else:
-        raise AssertionError("self-test: a ##ROUTE##/##DROPID## mismatch did not stop the reading")
+    # ##ROUTE## and ##DROPID## disagree on one seed, or ##DROPID## says nan
+    # (with or without a ##ROUTE## row): the reading stops, loudly.
+    for kw, want in (
+        (
+            {"mismatch": ("s125", "aodv", 7, 0.01)},
+            "s125 aodv seed 7: ##ROUTE## 2.0778, ##DROPID## 2.0878",
+        ),
+        (
+            {"mismatch": ("s50", "termite", 3, math.nan)},
+            "s50 termite seed 3: ##ROUTE## 2.5444, ##DROPID## nan",
+        ),
+        (
+            {"mismatch": ("s50", "aodv", 4, math.nan), "route_arms": ("termite",)},
+            "s50 aodv seed 4: ##ROUTE## -, ##DROPID## nan",
+        ),
+    ):
+        try:
+            _amend1_run(bp, su, 0.5, 1.4, **kw)
+        except SystemExit as e:
+            msg = str(e.code)
+            assert "disagree, or are not finite, on 1 seed(s)" in msg and want in msg, msg
+        else:
+            raise AssertionError(f"self-test: {kw} did not stop the reading")
     assert gate((1, 0.1, 2, 9), True) == "PASS" and gate((1, 0.1, 2, 9), False) == "WRONG-WAY"
     assert gate((-1, -2, -0.1, 9), False) == "PASS" and gate((0, -1, 1, 9), True) == "MISS"
 
