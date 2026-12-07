@@ -41,9 +41,10 @@
 #     dependency bump merged on main while ~72 runner-hours are in flight
 #     cannot reach the later cells. Agent sessions cannot create tags: the
 #     maintainer dispatches .github/workflows/campaign-tag.yml with this
-#     generation and ref `main` (while main's benchmark-cell.yml still names
-#     the dependencies above) before the first `dispatch`, which then adopts
-#     the tag.
+#     generation and ref af4876819e23081cb8c0b14b7d20a4bd5d1e90e4 (source_sha,
+#     whose benchmark-cell.yml names the dependencies above) before the first
+#     `dispatch`, which then adopts the tag. `ref` is that commit, not `main`,
+#     so a later commit on main cannot make the tag disagree with `ref`.
 #
 # Reading, fixed now (Amendment 1; every other rule of #5 unchanged):
 #   Hops per seed: the delivered-data hop mean of each arm, read per seed from
@@ -74,11 +75,11 @@
 #   P=tools/bench/campaigns/anchor-s-amend1-af48768.yaml
 #   C="python3 ../sim-tools/python/ns3_tool/campaign.py"
 #   $C plan $P
-#   # the maintainer: campaign-tag.yml generation=anchor-s-amend1-af48768 ref=main
+#   # the maintainer: campaign-tag.yml generation=anchor-s-amend1-af48768 ref=af4876819e23081cb8c0b14b7d20a4bd5d1e90e4
 #   $C dispatch $P --cap 4      # on the maintainer's word only
 #   $C collect $P --out .campaign/anchor-s-amend1-af48768/cells
 generation: anchor-s-amend1-af48768
-ref: main
+ref: af4876819e23081cb8c0b14b7d20a4bd5d1e90e4
 source_sha: af4876819e23081cb8c0b14b7d20a4bd5d1e90e4
 repo: swarm-routing/Termite
 workflow: benchmark-cell.yml
