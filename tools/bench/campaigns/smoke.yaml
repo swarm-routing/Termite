@@ -5,15 +5,13 @@
 # The cells are swarm-routing/ns3-tools' two-arm smoke cells
 # (campaigns/anthocnet-aodv-smoke.toml: the paper grid under random waypoint,
 # and the near-static mesh at pause 300 s), with termite alone in the harness and
-# 20 seeds (1-20) in one job. Both arms run on ns3-dev `latest-optimized`
-# (ns-3's release profile on the release ns-3 supports), a rolling tag
-# (`rolling_image: true`, ns3-campaign v1.1.4+, swarm-routing/sim-tools#330):
-# the first `dispatch` resolves it to a digest and records it in the
-# campaign's state, every cell runs on that digest, and `verdicts` prints it
-# first, so a PR's verdict lines name the image. A new generation picks up the
-# next ns-3 release with no edit here (swarm-routing/sim-containers#254). The
-# anchors stay pinned by digest to 3.48-optimized (fb7596b), the image their
-# published numbers were measured on.
+# 20 seeds (1-20) in one job. Both arms run on the org's shared ns-3.49
+# optimized image, pinned by digest (maintainer decision 2026-12-08: every
+# protocol on one ns-3.49 image and one routing-bench commit,
+# https://github.com/swarm-routing/.github/issues/1197#issuecomment-7517798833);
+# it was the rolling `latest-optimized` tag before. A move to another image is
+# a PR that changes the digest here. Plans already run keep the image they
+# name (the stage-1 anchor plans: 3.48-optimized).
 #
 # For a PR: copy this plan, set `generation` to a new id and `pins` to the
 # PR's base and head commits, then (ns3-tools checked out next to this repo):
@@ -41,8 +39,7 @@ workflow: benchmark-cell.yml
 program: routing-compare
 cap: 4
 control: base
-rolling_image: true
-image: ghcr.io/swarm-routing/ns3-dev:latest-optimized
+image: ghcr.io/swarm-routing/ns3-dev@sha256:adf4c856ebf6942ebf3006d1cc12e911ef36257f2cfd96492d8a7b44eeb79b6b
 pins:
   base: {source_sha: 334b76cb4c453c7ce03ede084dfdcf6cc218b6e5}
   head: {source_sha: 63ce0497a457cb0455fa5a71215b9292dbabf43f}
