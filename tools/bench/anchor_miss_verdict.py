@@ -412,6 +412,8 @@ def h1_clause1(cells, s_v, manip, su):
         tt = [values(cells[n], "termite", "ttl") for n, _ in (S_CELLS[0], S_CELLS[-1])]
         if all(tt):
             w = welch(tt[0], tt[1], su)
+            if w is None:
+                return "UNDECIDABLE from these cells (S passes; the TTL-expiry share has fewer than two seeds at an endpoint)"
             flat = w[1] <= 0 <= w[2]
             c1 = "HOLDS" if flat and min(mean(tt[0]), mean(tt[1])) >= H1_TTL_FLOOR else "FAILS"
             return c1 + f" (TTL share {mean(tt[0]):.2f} / {mean(tt[1]):.2f} %, Δ {fmt_ci(w)})"
@@ -445,7 +447,12 @@ def h1_amend1(cells, s_v, manip, su):
         c2 = h1a = c1.split(" (")[0]
     else:
         base = "UNDECIDABLE: no AntHocNet-arm (baseline) S cell to compare with"
-        c2 = f"#6's arm is {s_v} on S; {base}; stage 2 NOT REACHED (pre-registered on an S miss only)"
+        stage2 = (
+            "stage 2 WAITS (pre-registered on an S miss: F1, T32)"
+            if s_v == "MISS"
+            else "stage 2 NOT REACHED (pre-registered on an S miss only)"
+        )
+        c2 = f"#6's arm is {s_v} on S; {base}; {stage2}"
         ttl = bool(values(cells[S_CELLS[0][0]], "termite", "ttl"))
         h1a = f"#6's arm is {s_v} on S; {base}" + (
             "" if ttl else "; the per-seed TTL-expiry share is not measured for this arm"
@@ -1112,6 +1119,25 @@ def _self_test_amend1(bp, su):
             f"H1(a) (#6's arm passes S where the AntHocNet arm missed, with a lower TTL share at 25 m/s): {UNAVAILABLE}",
             f"H1: NOT READ (clause 1: {UNAVAILABLE}",
         ],
+    )
+    # A TTL share on one seed at an endpoint: Welch has no CI, clause 1 is
+    # UNDECIDABLE (no TypeError).
+    one = {
+        "s25": {"termite": {1: {"ttl": 45.0}}},
+        "s250": {"termite": {1: {"ttl": 45.0}, 2: {"ttl": 46.0}}},
+    }
+    c1 = h1_clause1(one, "PASS", True, su)
+    assert c1.startswith("UNDECIDABLE") and "fewer than two seeds" in c1, c1
+    # S misses with the manipulation check passed: stage 2 waits, not "not reached".
+    miss = "\n".join(h1_amend1({"s25": {"termite": {}}}, "MISS", True, su))
+    _has(
+        miss,
+        [
+            "H1 clause 1 (S misses, or passes with the TTL share >= 40 % and flat): HOLDS (S misses)",
+            "#6's arm is MISS on S; UNDECIDABLE: no AntHocNet-arm (baseline) S cell to compare with; stage 2 WAITS",
+            "H1: NOT DECIDED",
+        ],
+        absent=("NOT REACHED",),
     )
     # The same with AODV's hops from ##DROPID## alone (no ##ROUTE## row).
     text = _amend1_run(bp, su, 0.5, 1.4, route_arms=("termite",))
