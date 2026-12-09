@@ -39,7 +39,7 @@ workflow: benchmark-cell.yml
 program: routing-compare
 cap: 4
 control: base
-image: ghcr.io/swarm-routing/ns3-dev@sha256:baa6f4e6c26a6dd46922e6289598ebf4496fc6c88b25c05c576ea7e6d9a849fe
+image: ghcr.io/swarm-routing/ns3-dev@sha256:63dd729d70e570d4a6f39a5a0a5b415f47f048088925e8bf523a3a902c4a214d
 pins:
   base: {source_sha: 334b76cb4c453c7ce03ede084dfdcf6cc218b6e5}
   head: {source_sha: 63ce0497a457cb0455fa5a71215b9292dbabf43f}
