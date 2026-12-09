@@ -27,7 +27,8 @@ on 2026-11-10 ([#4](https://github.com/swarm-routing/Termite/issues/4#issuecomme
 on 2026-11-24, after the 2003 paper [RW03] was read: dropped, as that paper
 says, with the bounce as a default-off option. The papers not read are
 reviewed in #22. `## Open for #5` lists the facts the
-anchor-miss pre-registration (#5) needs; the analysis itself is #5's.
+anchor-miss pre-registration (#5) needs; the analysis itself is #5's. Its
+outcome, run S as the anchor, is under `### Anchor of record: run S`.
 
 ## Which Termite
 
@@ -257,6 +258,43 @@ count against. The headline comparison with AODV (ReTermite at least 95 %
 goodput against AODV at least 90 %, degrading more gracefully with speed,
 [R05] §7.3.3, Fig. 7.1, p. 157) belongs to ch. 7's ReTermite, a different
 version: it is not this repository's anchor.
+
+### Anchor of record: run S
+
+**S is the Termite anchor** (2026-12-09). Under #5's Amendment 1, run S
+passes and the manipulation check holds. P's stage-1 PASS stands, so #5's
+outcome table gives H3: the v2.5.0 miss was power. H1 is still scored on #6's
+run. Sources: the verdict on #5
+([comment 7540105464](https://github.com/swarm-routing/Termite/issues/5#issuecomment-7540105464)),
+recorded in #295 under
+[`results/cells/anchor-s-amend1-a554afe/`](../results/cells/anchor-s-amend1-a554afe/README.md).
+
+| Run | Scenario | Gated metrics and rule | Comparator | Verdict | Source |
+|---|---|---|---|---|---|
+| S, generation `anchor-s-amend1-a554afe` | §4.4 scaled 25× (rows "scenario" above): 100 nodes, 1250 × 1250 m, 250 m range propagation, 802.11, random waypoint with no pause, every node at one fixed speed (`--speed=X --speedMin=X`, X ∈ {25, 50, 125, 250} m/s, §4.4's 1, 2, 5 and 10 m/s), 600 s, the `termite-anchor.flows` fixture; seeds 1..25 per cell; ns-3.49 optimized | 250 − 25 m/s, Welch 95 % CI. PDR gate: termite's PDR falls, CI below 0. Hops gate (Amendment 1): the difference-in-differences of termite − AODV delivered-data hops, paired by seed, CI above 0. PASS needs both | AODV in the same cells, same seeds; manipulation check: AODV's PDR falls, CI excluding 0 | **PASS**: PDR −19.92 [−20.90, −18.95] pp; hops DiD +0.764 [+0.706, +0.822]; AODV PDR −23.28 [−24.48, −22.07] pp | `reading.txt` of #295 (`anchor_miss_verdict.py --amendment 1`) |
+
+History:
+
+- **AntHocNet v2.5.0** (AntHocNet's arm, U(1, S) speeds, 10 seeds): MISS, the
+  trend right but both CIs span zero (swarm-routing/AntHocNet#587).
+- **Pre-registration of record** on #5, accepted 2026-11-10; an F = 10 cell
+  added for this repository's arm on 2026-11-24.
+- **Stage 1, `anchor-miss-609a069`** (#59,
+  [comment 7430313400](https://github.com/swarm-routing/Termite/issues/59#issuecomment-7430313400)):
+  S WRONG-WAY, P PASS, S-F10 WRONG-WAY. S's delivered-data hops fell with
+  speed, as AODV's did in the same cells. The link-state-change rate matches
+  Table 4.2 within 4.3 % (`linkchange-609a069`,
+  [#59](https://github.com/swarm-routing/Termite/issues/59#issuecomment-7484252992)).
+- **Amendment 1** (proposed in
+  [comment 7482678376](https://github.com/swarm-routing/Termite/issues/5#issuecomment-7482678376),
+  accepted 2026-12-07 in
+  [comment 7484289895](https://github.com/swarm-routing/Termite/issues/5#issuecomment-7484289895)):
+  S's hops gate is judged relative to AODV. It applies only to runs dispatched
+  after its acceptance; stage 1 is not re-scored.
+- **`anchor-s-amend1-af48768`** (#288): withdrawn unread on 2026-12-08, when
+  every protocol moved to one ns-3.49 image.
+- **`anchor-s-amend1-a554afe`** (#291, recorded in #295): S PASS, the anchor
+  above.
 
 ## Open for #5
 
