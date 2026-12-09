@@ -1,0 +1,9 @@
+cost	arm	cell	protocol	n	cpu_s/sim_s median [min..max]	events/s median [min..max]	(##PERF##: descriptive, unpaired, noisy; never a verdict or a gate)
+cost	termite	s25	termite	25	0.1185 [0.06678..0.1401]	5.099e+05 [4.33e+05..8.964e+05]
+cost	termite	s25	aodv	25	2.357 [1.169..2.56]	4.737e+05 [4.196e+05..9.693e+05]
+cost	termite	s50	termite	25	0.09567 [0.05513..0.1176]	5.293e+05 [4.249e+05..8.706e+05]
+cost	termite	s50	aodv	25	2.557 [1.424..2.847]	4.678e+05 [4.256e+05..8.315e+05]
+cost	termite	s125	termite	25	0.06018 [0.05257..0.09464]	7.442e+05 [4.978e+05..8.182e+05]
+cost	termite	s125	aodv	25	1.98 [1.81..2.615]	5.6e+05 [4.221e+05..6.102e+05]
+cost	termite	s250	termite	25	0.06879 [0.05494..0.09846]	7.538e+05 [4.986e+05..9.784e+05]
+cost	termite	s250	aodv	25	2.006 [1.387..2.67]	5.136e+05 [3.897e+05..7.582e+05]

@@ -1,0 +1,63 @@
+anchor-miss S reading under #5's Amendment 1, generation anchor-s-amend1-a554afe (comment 7482678376, accepted in comment 7484289895)
+##PROV## commit (20 job(s)): a554afeac5154c97f2ed8b4ae2eed15cc9eb1567
+##PROV## image (20 job(s)): ghcr.io/swarm-routing/ns3-dev@sha256:adf4c856ebf6942ebf3006d1cc12e911ef36257f2cfd96492d8a7b44eeb79b6b
+##PROV## base_tag (20 job(s)): ghcr.io/swarm-routing/ns3-dev:3.49-optimized-9d86ec5
+##PROV## modules (20 job(s)): swarm-core@8181a491cff4dbde8b0fdd7b11278fc022b0a172,routing-bench@5c2e6b93e85863f29c948f7aff0eeae46e32a251,termite@a554afeac5154c97f2ed8b4ae2eed15cc9eb1567
+hopsMean source (Amendment 1): ##ROUTE## confirmed by ##DROPID## on 200 seed(s), ##DROPID## alone (no ##ROUTE## row) on 0, none on 0; 0 disagreeing
+
+Seeds
+  s25 termite: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+  s25 aodv: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+  s50 termite: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+  s50 aodv: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+  s125 termite: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+  s125 aodv: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+  s250 termite: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+  s250 aodv: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+
+Coverage (the registered sample: both arms on exactly seeds 1..25, pdr and hops on each)
+  S: complete
+
+S under Amendment 1: fixed speed (--speedMin = --speed), default Sensitivity; 250 - 25 m/s, Welch
+  termite: per speed, mean ± SD (n)
+      25 m/s  pdr 30.31 ± 2.12 (25)   hops 2.533 ± 0.138 (25)
+      50 m/s  pdr 19.83 ± 1.87 (25)   hops 1.963 ± 0.080 (25)
+     125 m/s  pdr 12.40 ± 1.59 (25)   hops 1.757 ± 0.065 (25)
+     250 m/s  pdr 10.38 ± 1.15 (25)   hops 2.008 ± 0.075 (25)
+  aodv: per speed, mean ± SD (n)
+      25 m/s  pdr 34.61 ± 2.71 (25)   hops 2.562 ± 0.093 (25)
+      50 m/s  pdr 22.62 ± 1.58 (25)   hops 2.121 ± 0.061 (25)
+     125 m/s  pdr 14.80 ± 1.04 (25)   hops 1.568 ± 0.044 (25)
+     250 m/s  pdr 11.34 ± 1.21 (25)   hops 1.274 ± 0.053 (25)
+  PDR gate, termite 250 - 25 m/s (CI below 0): -19.92 [-20.90, -18.95] (df 37.0) pp -> PASS
+  hops gate, DiD of termite - aodv paired by seed, 250 - 25 m/s (CI above 0): +0.764 [+0.706, +0.822] (df 45.1) -> PASS
+  S 250-25 under Amendment 1: PASS
+  reported, not gated: each arm's own 250 - 25 m/s hops contrast
+    termite: hops Δ -0.525 [-0.588, -0.461] (df 36.9)
+    aodv: hops Δ -1.289 [-1.332, -1.245] (df 38.0)
+  reported, not gated: Termite - AODV paired by seed
+      25 m/s pdr: -4.30 [-5.17, -3.43] (n=25), Wilcoxon p 5.96e-08 (exact)
+      25 m/s hops: -0.029 [-0.076, +0.018] (n=25), Wilcoxon p 0.287 (exact)
+      50 m/s pdr: -2.80 [-3.52, -2.08] (n=25), Wilcoxon p 1.47e-05 (normal)
+      50 m/s hops: -0.158 [-0.189, -0.127] (n=25), Wilcoxon p 1.31e-05 (normal)
+     125 m/s pdr: -2.41 [-2.98, -1.84] (n=25), Wilcoxon p 2.11e-05 (normal)
+     125 m/s hops: +0.189 [+0.163, +0.215] (n=25), Wilcoxon p 5.96e-08 (exact)
+     250 m/s pdr: -0.95 [-1.42, -0.49] (n=25), Wilcoxon p 0.000663 (normal)
+     250 m/s hops: +0.734 [+0.698, +0.771] (n=25), Wilcoxon p 5.96e-08 (exact)
+    s25 termite TTL-expiry share: not measured per seed (no terminal fates on ##DROPID##); job-level '# drops ttl=' mean 0.00 % over 5 job(s), no CI
+    s25 termite MAC share: not measured per seed (no terminal fates on ##DROPID##); job-level '# drops mac=' mean 27.91 % over 5 job(s), no CI
+    s25 aodv TTL-expiry share: not measured per seed (no terminal fates on ##DROPID##); job-level '# drops ttl=' mean 0.17 % over 5 job(s), no CI
+    s25 aodv MAC share: not measured per seed (no terminal fates on ##DROPID##); job-level '# drops mac=' mean 11.61 % over 5 job(s), no CI
+    s250 termite TTL-expiry share: not measured per seed (no terminal fates on ##DROPID##); job-level '# drops ttl=' mean 0.00 % over 5 job(s), no CI
+    s250 termite MAC share: not measured per seed (no terminal fates on ##DROPID##); job-level '# drops mac=' mean 50.36 % over 5 job(s), no CI
+    s250 aodv TTL-expiry share: not measured per seed (no terminal fates on ##DROPID##); job-level '# drops ttl=' mean 0.00 % over 5 job(s), no CI
+    s250 aodv MAC share: not measured per seed (no terminal fates on ##DROPID##); job-level '# drops mac=' mean 10.91 % over 5 job(s), no CI
+
+Verdicts (Amendment 1)
+  anchor rule, S (termite, 250 - 25 m/s; Amendment 1's hops gate): PASS
+  manipulation check, AODV PDR in S falls with CI excluding 0: YES (-23.28 [-24.48, -22.07] (df 33.3) pp)
+  manipulation check, link-state-change rate against Table 4.2: read on linkchange-609a069 (#59, comment 7484252992), not re-measured in these cells
+  P: PASS, stage 1's verdict (anchor-miss-609a069, #59), not re-run
+  S-F10: not scored under Amendment 1 (no AODV in its cells); stage 1 is not re-scored
+
+  #5 outcome table: S PASS, P PASS: H3, the v2.5.0 miss was power; S becomes the Termite anchor (H1 still scored on #6's run)

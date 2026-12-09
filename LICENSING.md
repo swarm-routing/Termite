@@ -11,6 +11,7 @@ Licensed per directory, as AntHocNet
 | `core/test/consumer-package/` (the `find_package(termite-core)` consumer) | `MIT OR GPL-2.0-only` |
 | `ns3/` (the ns-3 contrib module `termite`) | `GPL-2.0-only` |
 | `tools/bench/*.py` (standalone tooling: the campaign readings) | `MIT OR GPL-2.0-only` |
+| `results/` (recorded campaign cells and their readings: data) | `GPL-2.0-only` |
 | everything else (ns-3 modules, docs, data) | `GPL-2.0-only` |
 
 <!-- org-sync:begin licence-texts -->
