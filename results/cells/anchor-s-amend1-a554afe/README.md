@@ -32,6 +32,7 @@ the script's output verbatim. Nothing on this page is computed by hand.
 |------|------|
 | `s25-…`, `s50-…`, `s125-…`, `s250-…-anchor-s-amend1-a554afe.txt` | the four cells as `ns3-campaign collect` wrote them: seeds 1..25 in five jobs each, both arms per job (`--protocols=termite,aodv`) |
 | [`reading.txt`](reading.txt) | `anchor_miss_verdict.py --amendment 1` on those cells, verbatim |
+| [`h1.txt`](h1.txt) | the same reading with `--h1`, verbatim: #5's H1 scored on #6's run (this repository's arm on S). H1 is NOT DECIDED: no AntHocNet-arm S cell, and no per-seed TTL share for this arm |
 | [`verdicts.txt`](verdicts.txt) | `ns3-campaign verdicts` on the plan, verbatim (single-arm plan: `##PERF##` cost lines only, no paired verdict) |
 | [`runs.tsv`](runs.tsv) | label → GitHub Actions run id, one line per job |
 

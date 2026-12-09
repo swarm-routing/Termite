@@ -87,11 +87,21 @@ seed with no ``##DROPID##`` ``hopsMean`` has no gated hops (coverage). The
 ``##COMMON##`` reconstruction is not used. P is not re-run: its stage-1
 verdict (PASS, #59) selects the outcome-table row.
 
+H1 on #6's run (``--amendment 1 --h1``). #5 scores H1 on this repository's
+arm (#6) on S (#5 "After #6"; comment 7142498594 names S on this arm as that
+run). With ``--h1`` the Amendment 1 reading ends with #5's H1 clauses on S's
+verdict: clause 1 as in stage 1; clause 2 and H1(a), which compare #6's arm
+with AntHocNet's (the baseline), are UNDECIDABLE when no baseline S cell is
+read; H1(b) keeps stage 1's reading (S-F10 has no AODV). Without ``--h1`` the
+output is unchanged.
+
 Usage:
     python3 -I tools/bench/anchor_miss_verdict.py --sim-tools ../sim-tools/python \\
         --cells .campaign/anchor-miss-609a069/cells --generation anchor-miss-609a069
     python3 -I tools/bench/anchor_miss_verdict.py --sim-tools ../sim-tools/python --amendment 1 \\
         --cells .campaign/anchor-s-amend1-af48768/cells --generation anchor-s-amend1-af48768
+    python3 -I tools/bench/anchor_miss_verdict.py --sim-tools ../sim-tools/python --amendment 1 --h1 \\
+        --cells results/cells/anchor-s-amend1-a554afe --generation anchor-s-amend1-a554afe
     python3 -I tools/bench/anchor_miss_verdict.py --sim-tools ../sim-tools/python --self-test
 
 The self-test needs a sim-tools at swarm-routing/sim-tools 25d3091 or later
@@ -390,6 +400,89 @@ class Reading:
         return d
 
 
+def h1_clause1(cells, s_v, manip, su):
+    """#5's H1 clause 1: S misses, or passes with the TTL share >= the floor and flat."""
+    if s_v == UNAVAILABLE:
+        return f"{UNAVAILABLE} (S incomplete sample)"
+    if not manip:
+        return "NOT READ (manipulation check failed)"
+    if s_v == "MISS":
+        return "HOLDS (S misses)"
+    if s_v == "PASS":
+        tt = [values(cells[n], "termite", "ttl") for n, _ in (S_CELLS[0], S_CELLS[-1])]
+        if all(tt):
+            w = welch(tt[0], tt[1], su)
+            if w is None:
+                return "UNDECIDABLE from these cells (S passes; the TTL-expiry share has fewer than two seeds at an endpoint)"
+            flat = w[1] <= 0 <= w[2]
+            c1 = "HOLDS" if flat and min(mean(tt[0]), mean(tt[1])) >= H1_TTL_FLOOR else "FAILS"
+            return c1 + f" (TTL share {mean(tt[0]):.2f} / {mean(tt[1]):.2f} %, Δ {fmt_ci(w)})"
+        return "UNDECIDABLE from these cells (S passes; the per-seed TTL-expiry share is not measured for this arm)"
+    if s_v == "WRONG-WAY":
+        return "n/a: S is WRONG-WAY, an arm defect (#5 outcome table)"
+    return f"UNDECIDABLE (S {s_v})"
+
+
+def h1_amend1(cells, s_v, manip, su):
+    """#5's H1 scored on #6's run: this repository's arm on S, under Amendment 1.
+
+    #5 fixed H1's pass/fail before the data: clause 1 (S misses, or passes with
+    the TTL share flat and >= 40 %), clause 2 (a stage-2 probe or #6's arm
+    passes where the baseline arm did not, or cuts the TTL share at 25 m/s)
+    and H1(a) (#6's arm passes S where the AntHocNet arm missed, with a lower
+    TTL share at 25 m/s, CI excluding 0). H1 is supported only if clauses 1
+    and 2 both hold. The baseline is AntHocNet's arm; its S cells are not in
+    these cells, so every comparison with it is UNDECIDABLE here.
+    """
+    out = []
+    p = out.append
+    p(
+        "H1 on #6's run (this repository's arm on S; #5's H1 pass/fail, S's verdict under Amendment 1)"
+    )
+    c1 = h1_clause1(cells, s_v, manip, su)
+    p(
+        f"  H1 clause 1 (S misses, or passes with the TTL share >= {H1_TTL_FLOOR:.0f} % and flat): {c1}"
+    )
+    if s_v == UNAVAILABLE or not manip:
+        c2 = h1a = c1.split(" (")[0]
+    else:
+        base = "UNDECIDABLE: no AntHocNet-arm (baseline) S cell to compare with"
+        stage2 = (
+            "stage 2 WAITS (pre-registered on an S miss: F1, T32)"
+            if s_v == "MISS"
+            else "stage 2 NOT REACHED (pre-registered on an S miss only)"
+        )
+        c2 = f"#6's arm is {s_v} on S; {base}; {stage2}"
+        ttl = bool(values(cells[S_CELLS[0][0]], "termite", "ttl"))
+        h1a = f"#6's arm is {s_v} on S; {base}" + (
+            "" if ttl else "; the per-seed TTL-expiry share is not measured for this arm"
+        )
+    p(
+        "  H1 clause 2 (a stage-2 probe, or #6's arm, passes where the baseline did not, "
+        f"or cuts the TTL share at 25 m/s): {c2}"
+    )
+    p(
+        "  H1(a) (#6's arm passes S where the AntHocNet arm missed, with a lower TTL share at 25 m/s): "
+        + h1a
+    )
+    p(
+        "  H1(b): not scored under Amendment 1 (no AODV in S-F10's cells); stage 1's reading stands "
+        f"({STAGE1_H1B}, anchor-miss-609a069, #59)"
+    )
+    # Clause 2 needs the baseline's S cells, which no run here has: H1 is never
+    # SUPPORTED from these cells, only NOT SUPPORTED by clause 1 or undecided.
+    if c1.startswith("FAILS"):
+        verdict = "NOT SUPPORTED (clause 1 fails)"
+    elif c1.startswith(("n/a", "NOT READ", UNAVAILABLE)):
+        verdict = f"NOT READ (clause 1: {c1})"
+    else:
+        verdict = (
+            "NOT DECIDED from the registered cells (clause 2 needs the baseline arm's S cells)"
+        )
+    p(f"  H1: {verdict}")
+    return out
+
+
 def h1b_reading(s_v, f_v, manip, stage2):
     """#5's 2026-11-24 reading of S-F10 next to S."""
     if UNAVAILABLE in (s_v, f_v):
@@ -550,25 +643,7 @@ def read(cells, drops, su, checks, jobs):
             "  H1 and H2(a): NOT READ. AODV does not fall in S, so the scaled cells did not stress routing (#5 manipulation check); S is not evidence on H1 or H3 (H3 is read from P alone)."
         )
     # H1
-    if s_v == UNAVAILABLE:
-        c1 = f"{UNAVAILABLE} (S incomplete sample)"
-    elif not manip:
-        c1 = "NOT READ (manipulation check failed)"
-    elif s_v == "MISS":
-        c1 = "HOLDS (S misses)"
-    elif s_v == "PASS":
-        tt = [values(cells[n], "termite", "ttl") for n, _ in (S_CELLS[0], S_CELLS[-1])]
-        if all(tt):
-            w = welch(tt[0], tt[1], su)
-            flat = w[1] <= 0 <= w[2]
-            c1 = "HOLDS" if flat and min(mean(tt[0]), mean(tt[1])) >= H1_TTL_FLOOR else "FAILS"
-            c1 += f" (TTL share {mean(tt[0]):.2f} / {mean(tt[1]):.2f} %, Δ {fmt_ci(w)})"
-        else:
-            c1 = "UNDECIDABLE from these cells (S passes; the per-seed TTL-expiry share is not measured for this arm)"
-    elif s_v == "WRONG-WAY":
-        c1 = "n/a: S is WRONG-WAY, an arm defect (#5 outcome table)"
-    else:
-        c1 = f"UNDECIDABLE (S {s_v})"
+    c1 = h1_clause1(cells, s_v, manip, su)
     p(
         f"  H1 clause 1 (S misses, or passes with the TTL share >= {H1_TTL_FLOOR:.0f} % and flat): {c1}"
     )
@@ -662,6 +737,9 @@ AMEND1_GENERATION = "anchor-s-amend1-af48768"
 # P is not re-run under Amendment 1: its stage-1 verdict (anchor-miss-609a069,
 # #59, comment 7430313400) stands and selects the outcome-table row.
 STAGE1_P = "PASS"
+# Stage 1's H1(b) via S-F10 (S and S-F10 both WRONG-WAY; #59, comment
+# 7430313400). Amendment 1 cannot re-score it: S-F10's cells have no AODV.
+STAGE1_H1B = "NOT DECIDED"
 # ##ROUTE## and ##DROPID## print hopsMean from one value to 4 decimals
 # (sim-tools docs/markers.md), so they are equal where both are written; half a
 # unit of the last digit absorbs float parsing only.
@@ -775,7 +853,7 @@ def paired_diffs(cell, metric):
     ]
 
 
-def read_amend1(cells, drops, su):
+def read_amend1(cells, drops, su, h1=False):
     out = []
     r = Reading(cells, su, out)
     r.drops = drops
@@ -846,6 +924,9 @@ def read_amend1(cells, drops, su):
     p("  S-F10: not scored under Amendment 1 (no AODV in its cells); stage 1 is not re-scored")
     p()
     p(f"  #5 outcome table: {outcome_row(s_v, STAGE1_P, manip)}")
+    if h1:
+        p()
+        out += h1_amend1(cells, s_v, manip, su)
     return out
 
 
@@ -952,7 +1033,7 @@ def _fixture_run(bp, su, aodv_falls=True, s250_seeds=26, s250_shift=None):
 
 
 def _amend1_run(
-    bp, su, t_fall, a_fall, route_arms=("termite", "aodv"), mismatch=None, no_dropid=None
+    bp, su, t_fall, a_fall, route_arms=("termite", "aodv"), mismatch=None, no_dropid=None, h1=False
 ):
     """Write S's four cells for Amendment 1, read them; the reading's text.
 
@@ -985,7 +1066,7 @@ def _amend1_run(
             with open(os.path.join(d, f"{name}-{gen}.txt"), "w", encoding="utf-8") as fh:
                 fh.write(text)
         cells, drops, _ = load_amend1(d, gen, bp)
-        return "\n".join(read_amend1(cells, drops, su))
+        return "\n".join(read_amend1(cells, drops, su, h1))
 
 
 def _self_test_amend1(bp, su):
@@ -1004,7 +1085,59 @@ def _self_test_amend1(bp, su):
             "manipulation check, AODV PDR in S falls with CI excluding 0: YES",
             "#5 outcome table: S PASS, P PASS: H3",
         ],
-        absent=(UNAVAILABLE, "WRONG-WAY", "P: complete", "S-F10 250-25"),
+        absent=(UNAVAILABLE, "WRONG-WAY", "P: complete", "S-F10 250-25", "H1 on #6's run"),
+    )
+    # --h1 appends H1 on #6's run and changes nothing above it. S passes, the
+    # cells have no per-seed TTL share and no baseline-arm S cell: undecided.
+    h1 = _amend1_run(bp, su, 0.5, 1.4, h1=True)
+    assert h1.startswith(text + "\n\nH1 on #6's run"), h1
+    _has(
+        h1,
+        [
+            "H1 clause 1 (S misses, or passes with the TTL share >= 40 % and flat): UNDECIDABLE from these cells",
+            "H1 clause 2 (a stage-2 probe, or #6's arm, passes where the baseline did not, or cuts the TTL share at 25 m/s): "
+            "#6's arm is PASS on S; UNDECIDABLE: no AntHocNet-arm (baseline) S cell",
+            "H1(a) (#6's arm passes S where the AntHocNet arm missed, with a lower TTL share at 25 m/s): "
+            "#6's arm is PASS on S; UNDECIDABLE: no AntHocNet-arm (baseline) S cell to compare with; "
+            "the per-seed TTL-expiry share is not measured for this arm",
+            "H1(b): not scored under Amendment 1 (no AODV in S-F10's cells); stage 1's reading stands (NOT DECIDED,",
+            "H1: NOT DECIDED from the registered cells",
+        ],
+    )
+    # WRONG-WAY: clause 1 is n/a, so H1 is not read.
+    _has(
+        _amend1_run(bp, su, 1.4, 0.5, h1=True),
+        [
+            "H1 clause 1 (S misses, or passes with the TTL share >= 40 % and flat): n/a",
+            "H1: NOT READ (clause 1: n/a",
+        ],
+    )
+    # An incomplete sample: everything UNAVAILABLE.
+    _has(
+        _amend1_run(bp, su, 0.5, 1.4, no_dropid=("s250", "termite"), h1=True),
+        [
+            f"H1(a) (#6's arm passes S where the AntHocNet arm missed, with a lower TTL share at 25 m/s): {UNAVAILABLE}",
+            f"H1: NOT READ (clause 1: {UNAVAILABLE}",
+        ],
+    )
+    # A TTL share on one seed at an endpoint: Welch has no CI, clause 1 is
+    # UNDECIDABLE (no TypeError).
+    one = {
+        "s25": {"termite": {1: {"ttl": 45.0}}},
+        "s250": {"termite": {1: {"ttl": 45.0}, 2: {"ttl": 46.0}}},
+    }
+    c1 = h1_clause1(one, "PASS", True, su)
+    assert c1.startswith("UNDECIDABLE") and "fewer than two seeds" in c1, c1
+    # S misses with the manipulation check passed: stage 2 waits, not "not reached".
+    miss = "\n".join(h1_amend1({"s25": {"termite": {}}}, "MISS", True, su))
+    _has(
+        miss,
+        [
+            "H1 clause 1 (S misses, or passes with the TTL share >= 40 % and flat): HOLDS (S misses)",
+            "#6's arm is MISS on S; UNDECIDABLE: no AntHocNet-arm (baseline) S cell to compare with; stage 2 WAITS",
+            "H1: NOT DECIDED",
+        ],
+        absent=("NOT REACHED",),
     )
     # The same with AODV's hops from ##DROPID## alone (no ##ROUTE## row).
     text = _amend1_run(bp, su, 0.5, 1.4, route_arms=("termite",))
@@ -1214,8 +1347,15 @@ def main(argv=None):
         choices=["1"],
         help="read S's cells with #5's Amendment 1 hops gate (comment 7482678376); never stage 1",
     )
+    ap.add_argument(
+        "--h1",
+        action="store_true",
+        help="with --amendment 1: also score #5's H1 on #6's run (this repository's arm on S)",
+    )
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args(argv)
+    if a.h1 and a.amendment != "1":
+        ap.error("--h1 needs --amendment 1 (stage 1 prints its H1 lines already)")
     bp, su = load_readers(a.sim_tools)
     if a.self_test:
         self_test(bp, su)
@@ -1231,7 +1371,7 @@ def main(argv=None):
         )
         for line in prov_lines(provs):
             print(line)
-        print("\n".join(read_amend1(cells, drops, su)))
+        print("\n".join(read_amend1(cells, drops, su, a.h1)))
         return 0
     a.generation = a.generation or "anchor-miss-609a069"
     cells, drops, provs, checks, jobs = load(a.cells, a.generation, bp)
