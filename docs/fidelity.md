@@ -300,7 +300,10 @@ History:
 
 The facts on this sheet that the anchor-miss pre-registration (#5) needs.
 None of them is a verdict; #5 decides which hypothesis each supports and which
-runs tell them apart.
+runs tell them apart. In this section "the anchor" and "the anchor cells" mean
+AntHocNet's v2.5.0 cells (its arm, speeds drawn from U(1, S)): historical
+results, not run S, which uses fixed, scaled speeds (`### Anchor of record:
+run S` above).
 
 - **Arm deviations from ch. 4** that act at every speed (see the Differences
   table): no duplicate list despite promiscuous reception (§4.3.9); F = 10 from
