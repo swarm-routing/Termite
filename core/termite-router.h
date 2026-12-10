@@ -218,6 +218,11 @@ public:
     bool requesting(NodeAddress destination) const { return pending_.count(destination) != 0; }
     /// Data packets held for unknown destinations, all destinations.
     std::size_t held() const { return heldCount_; }
+    /// True when the decision the last originate(), onReceive() or
+    /// onUndelivered() returned drops a data packet on its spent TTL
+    /// (fidelity "ch. 4: TTL"). The adapter reports that drop as a TTL
+    /// expiry, which its error callback cannot say (#6, B1).
+    bool droppedOnTtl() const { return droppedOnTtl_; }
 
 private:
     using Key = ForwardedList::Key;
@@ -299,6 +304,7 @@ private:
     std::size_t reportedEntries_ = 0;
     std::map<NodeAddress, Request> pending_;  // ordered: releases run in address order
     std::size_t heldCount_ = 0;
+    bool droppedOnTtl_ = false;  // see droppedOnTtl()
     std::uint64_t nextGeneration_ = 0;
     bool started_ = false;        // start() ran
     bool helloRunning_ = false;   // a run of hellos is scheduled (#201)

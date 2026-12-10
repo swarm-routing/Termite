@@ -106,6 +106,10 @@ public:
     /// (Ipv4Address() unless the action is Unicast).
     typedef void (*DataCallback)(Ipv4Address source, uint32_t messageId, uint8_t action,
                                  Ipv4Address nextHop);
+    /// A data packet dropped on Termite's own spent TTL (core::Router::
+    /// droppedOnTtl): its IPv4 header and the packet from the UDP header on.
+    /// The drop reaches IPv4 as a no-route error; this says it was the TTL (#6, B1).
+    typedef void (*TtlDropCallback)(const Ipv4Header& header, Ptr<const Packet> packet);
 
     bool RouteInput(Ptr<const Packet> p, const Ipv4Header& header, Ptr<const NetDevice> idev,
                     const UnicastForwardCallback& ucb, const MulticastForwardCallback& mcb,
@@ -177,6 +181,7 @@ private:
     std::unique_ptr<Output> m_output;  // declared before the router: outlives it
     std::unique_ptr<core::Router> m_router;
     TracedCallback<Ipv4Address, uint32_t, uint8_t, Ipv4Address> m_dataTrace;
+    TracedCallback<const Ipv4Header&, Ptr<const Packet>> m_ttlDropTrace;
     /// The forwarding callback of the last data packet RouteInput handled,
     /// for resends after a MAC failure (#202).
     UnicastForwardCallback m_dataUcb;

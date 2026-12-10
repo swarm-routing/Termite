@@ -231,7 +231,13 @@ TypeId RoutingProtocol::GetTypeId() {
                             "A data decision this node carried out (source, message ID, "
                             "RouteAction byte, next hop).",
                             MakeTraceSourceAccessor(&RoutingProtocol::m_dataTrace),
-                            "ns3::termite::RoutingProtocol::DataCallback");
+                            "ns3::termite::RoutingProtocol::DataCallback")
+            .AddTraceSource("TtlDrop",
+                            "A data packet dropped on Termite's own spent TTL (IPv4 header, "
+                            "the packet from the UDP header on), fired before its error "
+                            "callback (#6, B1).",
+                            MakeTraceSourceAccessor(&RoutingProtocol::m_ttlDropTrace),
+                            "ns3::termite::RoutingProtocol::TtlDropCallback");
     // The packet kinds' names for the observer's ControlTx/ControlRx readers (#41),
     // registered once with the TypeId: a table set later through
     // SwarmRoutingHelper::SetKindNames replaces it and is not reset here.
@@ -468,6 +474,8 @@ void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& h
     const Ipv4Address next =
         d.action == RouteAction::Unicast ? ToIpv4Address(d.nextHop) : Ipv4Address();
     m_dataTrace(ToIpv4Address(sent->source), sent->messageId, static_cast<uint8_t>(d.action), next);
+    // A resend the spent TTL stops ends the packet on its TTL, not at the MAC.
+    if (d.action == RouteAction::Drop && m_router->droppedOnTtl()) m_ttlDropTrace(header, p);
     if (d.action != RouteAction::Unicast || !d.message) return;  // lost, as before #202
     Ptr<Packet> q = AddPacketHeader(StripPacketHeader(p, protocol), protocol, *d.message);
     Ipv4Header out = header;
@@ -564,6 +572,7 @@ void RoutingProtocol::Carry(const swarm::core::RouteDecision<core::PacketHeader>
     default:
         // Drop (a full held buffer, the TTL, a dead end, a duplicate).
         out.SetPayloadSize(payload->GetSize());
+        if (m_router && m_router->droppedOnTtl()) m_ttlDropTrace(out, payload);
         if (!ecb.IsNull()) ecb(payload, out, Socket::ERROR_NOROUTETOHOST);
         return;
     }
