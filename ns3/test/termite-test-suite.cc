@@ -595,6 +595,57 @@ private:
     }
 };
 
+/// "TtlDrop" (#6, B1): the data packets a node dropped on Termite's own TTL.
+struct TtlDrops {
+    uint32_t count = 0;
+    std::set<uint32_t> sizes;  ///< packet sizes (from the UDP header on)
+    std::set<Ipv4Address> to;  ///< IPv4 destinations
+};
+void CountTtlDrop(TtlDrops* t, const Ipv4Header& ip, Ptr<const Packet> p) {
+    ++t->count;
+    t->sizes.insert(p->GetSize());
+    t->to.insert(ip.GetDestination());
+}
+
+/// A data TTL of 1 on the chain of ChainTestCase: node 0's packets reach node
+/// 1 with TTL 0 and end there on Termite's own TTL. Node 1 reports each one
+/// on "TtlDrop" as well as through its error callback (a route error at
+/// IPv4), so a harness can book it as a TTL expiry (#6, B1).
+class TtlDropTraceTestCase : public TestCase {
+public:
+    TtlDropTraceTestCase()
+        : TestCase("adapter: a drop on Termite's own TTL is reported on TtlDrop") {}
+
+private:
+    void DoRun() override {
+        Net n({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}, {600, 0, 0}}, 1, "10.1.1.0", "0.0.0.1", false,
+              [](TermiteHelper& h) { h.Set("DataTtl", UintegerValue(1)); });
+        n.Lay(0.1, 3, 2, Trail(n, 3, 3, 2, kTrailId, 32));
+        n.Lay(0.2, 2, 1, Trail(n, 3, 2, 1, kTrailId, 31));
+        n.Lay(0.3, 1, 0, Trail(n, 3, 1, 0, kTrailId, 30));
+        std::vector<TtlDrops> drops(n.Size());
+        std::vector<uint32_t> routeDrops(n.Size(), 0);
+        for (uint32_t i = 0; i < n.Size(); ++i) {
+            n.Proto(i)->TraceConnectWithoutContext("TtlDrop",
+                                                   MakeBoundCallback(&CountTtlDrop, &drops[i]));
+            n.L3(i)->TraceConnectWithoutContext("Drop",
+                                                MakeBoundCallback(&RouteDrop, &routeDrops[i]));
+        }
+        n.Send(1.0, 0.25, 10, 0, n.Addr(3));
+        n.Run(5.0);
+
+        NS_TEST_EXPECT_MSG_EQ(n.received[3], 0u, "nothing gets past node 1 with TTL 1");
+        NS_TEST_EXPECT_MSG_EQ(drops[1].count, 10u, "every packet ends at node 1 on the TTL");
+        NS_TEST_EXPECT_MSG_EQ(routeDrops[1], 10u, "and still reaches IPv4 as a route error");
+        NS_TEST_EXPECT_MSG_EQ((drops[1].to == std::set<Ipv4Address>{n.Addr(3)}), true,
+                              "the IPv4 header of the dropped data, to node 3");
+        NS_TEST_EXPECT_MSG_EQ((drops[1].sizes == std::set<uint32_t>{8 + kPayload}), true,
+                              "the packet from the UDP header on, Termite's header off");
+        NS_TEST_EXPECT_MSG_EQ(drops[0].count + drops[2].count + drops[3].count, 0u,
+                              "no TTL drop anywhere else");
+    }
+};
+
 /// Ipv4L3Protocol "Tx" on every radio interface: Termite's control packets
 /// (UDP from and to kTermitePort), read as the core's header after the UDP
 /// header, with their IPv4 TTL and destination (#156).
@@ -1553,6 +1604,7 @@ public:
         AddTestCase(new HeaderRoundtripTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeaderFuzzTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ChainTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new TtlDropTraceTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RouteDiscoveryTestCase(false), TestCase::Duration::QUICK);
         AddTestCase(new RouteDiscoveryTestCase(true), TestCase::Duration::QUICK);
         AddTestCase(new UnknownDestinationTestCase, TestCase::Duration::QUICK);

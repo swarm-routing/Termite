@@ -249,6 +249,33 @@ void TestTtl(Checker& c) {
             "TTL 0 at the destination: delivered");
 }
 
+void TestTtlDropReported(Checker& c) {
+    // #6 B1: the adapter books a data packet dropped on Termite's own TTL as a
+    // TTL expiry, so the router says which drop was one.
+    Harness h(0);
+    std::uint32_t id = 1;
+    hear(h.router, 9, 1, 1, id);
+    hear(h.router, 2, 2, 1, id);
+    c.check(!h.router.droppedOnTtl(), "nothing dropped yet");
+    const Decision expired = h.router.onReceive(dataFrame(7, 9, 2, 0, 5, 0));
+    c.check(expired.action == RouteAction::Drop && h.router.droppedOnTtl(),
+            "TTL 0 in transit: a TTL drop");
+    const Decision sent = h.router.onReceive(dataFrame(7, 9, 2, 0, 6, 1));
+    c.check(sent.action == RouteAction::Unicast && !h.router.droppedOnTtl(),
+            "the next decision clears it");
+    const Decision dup = h.router.onReceive(dataFrame(7, 9, 1, 0, 6, 0));
+    c.check(dup.action == RouteAction::Drop && !h.router.droppedOnTtl(),
+            "a duplicate at TTL 0 is a duplicate drop, not a TTL drop");
+
+    Harness k(0);
+    hear(k.router, 9, 1, 1, id);  // 1 is the only neighbour: a dead end from 1
+    const Decision dead = k.router.onReceive(dataFrame(7, 9, 1, 0, 8, 20));
+    c.check(dead.action == RouteAction::Drop && !k.router.droppedOnTtl(),
+            "a dead end is not a TTL drop");
+    c.check(k.router.originate(9).action == RouteAction::Unicast && !k.router.droppedOnTtl(),
+            "originate clears it");
+}
+
 void TestPeriodicDecay(Checker& c) {
     Harness h(0);
     std::uint32_t id = 1;

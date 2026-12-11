@@ -178,6 +178,7 @@ bool Router::knows(NodeAddress destination) const {
 }
 
 Decision Router::originate(NodeAddress destination) {
+    droppedOnTtl_ = false;
     PacketHeader header;
     header.destination = destination;
     if (destination == self_) return observed(header, Decision::deliver());
@@ -198,6 +199,7 @@ Decision Router::onReceive(const PacketHeader& header) {
     // router is handed it; a data packet's header is data overhead.
     if (observer_ && header.type != PacketType::Data)
         observer_->onControlReceived(static_cast<std::uint8_t>(header.type), kPacketWireSize);
+    droppedOnTtl_ = false;
     Decision d = receive(header);
     reportState();
     // Fidelity "ch. 4: hello": a packet heard filled the table, so the run of
@@ -412,8 +414,12 @@ Decision Router::forward(PacketHeader header, NodeAddress arrival,
     const auto skip = [&](NodeAddress n) {
         return n == arrival || (excluded && excluded->count(n) != 0);
     };
-    // Fidelity "ch. 4: TTL": the packet may travel no further.
-    if (header.ttl == 0) return Decision::drop();
+    // Fidelity "ch. 4: TTL": the packet may travel no further. A data packet
+    // dropped here is reported as a TTL drop (droppedOnTtl, #6 B1).
+    if (header.ttl == 0) {
+        droppedOnTtl_ = header.type == PacketType::Data;
+        return Decision::drop();
+    }
     // Fidelity "ch. 4: unknown destination": data is held for a route
     // request; control is not held (route reply row, repo choice, #200).
     if (!knows(header.destination))
@@ -544,6 +550,7 @@ Decision Router::onUndelivered(const PacketHeader& sent, NodeAddress arrival) {
     // Fidelity "ch. 4: a packet whose next hop has gone may be resent"
     // ([R05] §4.3.4, p. 79). Only data this node sent: anything else has
     // nothing to resend.
+    droppedOnTtl_ = false;
     if (sent.type != PacketType::Data || sent.previousHop != self_ ||
         sent.nextHop == kInvalidAddress)
         return Decision::drop();
