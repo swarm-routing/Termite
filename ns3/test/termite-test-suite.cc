@@ -595,13 +595,16 @@ private:
     }
 };
 
-/// "TtlDrop" (#6, B1): the data packets a node dropped on Termite's own TTL.
+/// "TtlDrop" (#6, B1): the UDP data packets a node dropped on Termite's own
+/// TTL. Other IPv4 payloads are not counted: a relay's ICMP error to the
+/// source is data to Termite too, and can end on the same short TTL.
 struct TtlDrops {
     uint32_t count = 0;
     std::set<uint32_t> sizes;  ///< packet sizes (from the UDP header on)
     std::set<Ipv4Address> to;  ///< IPv4 destinations
 };
 void CountTtlDrop(TtlDrops* t, const Ipv4Header& ip, Ptr<const Packet> p) {
+    if (ip.GetProtocol() != kUdp) return;
     ++t->count;
     t->sizes.insert(p->GetSize());
     t->to.insert(ip.GetDestination());
@@ -642,7 +645,43 @@ private:
         NS_TEST_EXPECT_MSG_EQ((drops[1].sizes == std::set<uint32_t>{8 + kPayload}), true,
                               "the packet from the UDP header on, Termite's header off");
         NS_TEST_EXPECT_MSG_EQ(drops[0].count + drops[2].count + drops[3].count, 0u,
-                              "no TTL drop anywhere else");
+                              "no UDP data ends on the TTL anywhere else");
+    }
+};
+
+/// The resend path (#202) with a data TTL of 1, on the diamond of
+/// LinkBreakTestCase: node 0 knows 3 through 1 and 2, and every packet it
+/// sends leaves with TTL 0. Once node 1 has gone, a packet the MAC could not
+/// deliver to 1 cannot be resent (the TTL is spent), so it ends at node 0 on
+/// the TTL, reported on "TtlDrop" with Termite's header off (#6, B1).
+class TtlDropResendTestCase : public TestCase {
+public:
+    TtlDropResendTestCase()
+        : TestCase("adapter: a resend stopped by the spent TTL is reported on TtlDrop") {}
+
+private:
+    void DoRun() override {
+        Net n({{0, 0, 0}, {150, 100, 0}, {150, -100, 0}, {300, 0, 0}}, 1, "10.1.1.0", "0.0.0.1",
+              false, [](TermiteHelper& h) { h.Set("DataTtl", UintegerValue(1)); });
+        // Node 0 hears of 3 through both 1 and 2.
+        n.Lay(0.1, 1, 0, Trail(n, 3, 1, 0, kTrailId, 30));
+        n.Lay(0.2, 2, 0, Trail(n, 3, 2, 0, kTrailId + 1, 30));
+        std::vector<TtlDrops> drops(n.Size());
+        for (uint32_t i = 0; i < n.Size(); ++i)
+            n.Proto(i)->TraceConnectWithoutContext("TtlDrop",
+                                                   MakeBoundCallback(&CountTtlDrop, &drops[i]));
+        n.Send(1.0, 0.25, 4, 0, n.Addr(3));  // ARP and MAC warmed to both relays
+        n.Move(2.0, 1, {150, 5000, 0});
+        n.Send(2.5, 0.25, 20, 0, n.Addr(3));
+        n.Run(9.0);
+
+        NS_TEST_EXPECT_MSG_GT(drops[0].count, 0u,
+                              "a packet the MAC gave up on at node 0 ends there on the TTL");
+        NS_TEST_EXPECT_MSG_EQ((drops[0].sizes == std::set<uint32_t>{8 + kPayload}), true,
+                              "the packet from the UDP header on, Termite's header off");
+        NS_TEST_EXPECT_MSG_EQ((drops[0].to == std::set<Ipv4Address>{n.Addr(3)}), true,
+                              "the IPv4 header of the dropped data, to node 3");
+        NS_TEST_EXPECT_MSG_EQ(n.received[3], 0u, "nothing reaches node 3 with TTL 1");
     }
 };
 
@@ -1605,6 +1644,7 @@ public:
         AddTestCase(new HeaderFuzzTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ChainTestCase, TestCase::Duration::QUICK);
         AddTestCase(new TtlDropTraceTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new TtlDropResendTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RouteDiscoveryTestCase(false), TestCase::Duration::QUICK);
         AddTestCase(new RouteDiscoveryTestCase(true), TestCase::Duration::QUICK);
         AddTestCase(new UnknownDestinationTestCase, TestCase::Duration::QUICK);

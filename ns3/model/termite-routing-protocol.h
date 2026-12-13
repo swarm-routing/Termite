@@ -107,7 +107,8 @@ public:
     typedef void (*DataCallback)(Ipv4Address source, uint32_t messageId, uint8_t action,
                                  Ipv4Address nextHop);
     /// A data packet dropped on Termite's own spent TTL (core::Router::
-    /// droppedOnTtl): its IPv4 header and the packet from the UDP header on.
+    /// droppedOnTtl): its IPv4 header and the IPv4 payload (from the transport
+    /// header on, the UDP header for UDP data), Termite's header off.
     /// The drop reaches IPv4 as a no-route error; this says it was the TTL (#6, B1).
     typedef void (*TtlDropCallback)(const Ipv4Header& header, Ptr<const Packet> packet);
 
