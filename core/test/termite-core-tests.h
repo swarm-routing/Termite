@@ -25,6 +25,7 @@ void TestDeadEndBounce(Checker& c);
 void TestBounceIsExempt(Checker& c);
 void TestUnknownDestinationQueues(Checker& c);
 void TestTtl(Checker& c);
+void TestTtlDropReported(Checker& c);
 void TestPeriodicDecay(Checker& c);
 void TestDeterministicMath(Checker& c);
 void TestLinkLost(Checker& c);

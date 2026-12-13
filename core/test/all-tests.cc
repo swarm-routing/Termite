@@ -10,7 +10,7 @@ namespace termite::core::test {
 
 namespace {
 
-constexpr std::array<NamedTest, 34> kTests{{
+constexpr std::array<NamedTest, 35> kTests{{
     {"header codec: roundtrip", TestPacketRoundtrip},
     {"header codec: the decoder fails closed", TestPacketDecoderFailsClosed},
     {"header codec: seeded fuzz", TestPacketFuzz},
@@ -36,6 +36,7 @@ constexpr std::array<NamedTest, 34> kTests{{
     {"control: seeded fuzz of control headers into a router", TestControlFuzz},
     {"next-hop failure: resent on another neighbour, bounded", TestUndeliveredResend},
     {"TTL: decremented per hop, 0 drops in transit", TestTtl},
+    {"TTL: the router says which drop was a TTL drop", TestTtlDropReported},
     {"decay: eq. 4.2 per period, floor, removals", TestPeriodicDecay},
     {"deterministic math: det::exp and det::pow behind the switch", TestDeterministicMath},
     {"link loss: the row goes at once", TestLinkLost},
