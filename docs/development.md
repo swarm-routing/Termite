@@ -38,9 +38,10 @@ by hand:
 git clone https://github.com/swarm-routing/Termite.git
 git clone --branch "$(sed -n 's#.*swarm-core=swarm-routing/swarm-adapter-ns3@\(v[^[:space:]]*\).*#\1#p' Termite/.github/workflows/ns3.yml | head -1)" \
     https://github.com/swarm-routing/swarm-adapter-ns3.git
-# only for the comparison harness ("Run"): ns3-tools at the release ns3.yml names
-git clone --branch "$(sed -n 's#.*routing-bench=swarm-routing/ns3-tools@\(v[^:]*\):.*#\1#p' Termite/.github/workflows/ns3.yml | head -1)" \
-    https://github.com/swarm-routing/ns3-tools.git
+# only for the comparison harness ("Run"): sim-tools (formerly ns3-tools) at the
+# release ns3.yml names, checked out as ../ns3-tools for the mounts below
+git clone --branch "$(sed -n 's#.*routing-bench=swarm-routing/sim-tools@\(v[^:]*\):.*#\1#p' Termite/.github/workflows/ns3.yml | head -1)" \
+    https://github.com/swarm-routing/sim-tools.git ns3-tools
 cd Termite
 ```
 
