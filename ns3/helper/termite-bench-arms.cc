@@ -12,6 +12,8 @@
 #include "ns3/termite-helper.h"
 #include "ns3/termite-routing-protocol.h"
 
+#include <type_traits>
+
 namespace ns3 {
 namespace termite {
 namespace {
@@ -33,19 +35,40 @@ public:
     // counts it (#6 B1; swarm-routing/sim-tools#507). It writes the
     // harness's book only: no event, no traffic.
     void ConnectTraces(bench::RunContext& run, bench::Measurement& m) override {
-        bench::Measurement* mp = &m;
-        for (uint32_t i = 0; i < run.nodes.GetN(); ++i) {
-            Ptr<RoutingProtocol> p = run.nodes.Get(i)->GetObject<RoutingProtocol>();
-            if (!p) continue;
-            p->TraceConnectWithoutContext(
-                "TtlDrop", Callback<void, const Ipv4Header&, Ptr<const Packet>>(
-                               [mp](const Ipv4Header& ip, Ptr<const Packet> pkt) {
-                                   mp->BookPacketFate(ip, pkt, bench::PacketFate::Ttl);
-                               }));
-        }
+        BookTtlDrops(run, m);
     }
 
 private:
+    /// The 3rd parameter type of a member function: BookPacketFate's fate
+    /// enum, named without naming bench::PacketFate.
+    template <typename F> struct ThirdArg;
+    template <typename C, typename R, typename A, typename B, typename T>
+    struct ThirdArg<R (C::*)(A, B, T)> {
+        using type = T;
+    };
+    template <typename M, typename = void> struct CanBook : std::false_type {};
+    template <typename M>
+    struct CanBook<M, std::void_t<decltype(&M::BookPacketFate)>> : std::true_type {};
+
+    /// routing-bench gained BookPacketFate in sim-tools v1.3.0; a harness
+    /// before it (a benchmark cell still pinned to an older commit) builds
+    /// this arm unchanged and books nothing.
+    template <typename M> static void BookTtlDrops(bench::RunContext& run, M& m) {
+        if constexpr (CanBook<M>::value) {
+            using Fate = typename ThirdArg<decltype(&M::BookPacketFate)>::type;
+            M* mp = &m;
+            for (uint32_t i = 0; i < run.nodes.GetN(); ++i) {
+                Ptr<RoutingProtocol> p = run.nodes.Get(i)->GetObject<RoutingProtocol>();
+                if (!p) continue;
+                p->TraceConnectWithoutContext(
+                    "TtlDrop", Callback<void, const Ipv4Header&, Ptr<const Packet>>(
+                                   [mp](const Ipv4Header& ip, Ptr<const Packet> pkt) {
+                                       mp->BookPacketFate(ip, pkt, Fate::Ttl);
+                                   }));
+            }
+        }
+    }
+
     TermiteHelper m_helper;
 };
 
