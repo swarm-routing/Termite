@@ -9,6 +9,7 @@
 // lines run the new module unchanged. The two never share a build: a
 // duplicate name aborts.
 #include "ns3/routing-bench-arm.h"
+#include "ns3/simulator.h"
 #include "ns3/termite-helper.h"
 #include "ns3/termite-routing-protocol.h"
 
@@ -33,7 +34,14 @@ public:
     // A data packet dropped on Termite's own TTL reaches IPv4 as a no-route
     // error; the arm books its fate as a TTL expiry, so ##DROPID##'s termTtl
     // counts it (#6 B1; swarm-routing/sim-tools#507). It writes the
-    // harness's book only: no event, no traffic.
+    // harness's book only: no traffic, and nothing a protocol reads.
+    //
+    // The booking runs in a ScheduleNow event, after every sink of the event
+    // that dropped the packet. A resend stopped by the spent TTL is reported
+    // from inside the MAC's DroppedMpdu trace (swarm-core's WifiLinkMonitor,
+    // installed in AfterStack, before the harness connects its own
+    // CountMacDataDrop to the same trace), and the harness's Mac fate, written
+    // after it, would replace a booking made there.
     void ConnectTraces(bench::RunContext& run, bench::Measurement& m) override {
         BookTtlDrops(run, m);
     }
@@ -63,7 +71,9 @@ private:
                 p->TraceConnectWithoutContext(
                     "TtlDrop", Callback<void, const Ipv4Header&, Ptr<const Packet>>(
                                    [mp](const Ipv4Header& ip, Ptr<const Packet> pkt) {
-                                       mp->BookPacketFate(ip, pkt, Fate::Ttl);
+                                       Simulator::ScheduleNow([mp, ip, pkt] {
+                                           mp->BookPacketFate(ip, pkt, Fate::Ttl);
+                                       });
                                    }));
             }
         }
