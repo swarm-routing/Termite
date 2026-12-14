@@ -10,6 +10,7 @@
 // duplicate name aborts.
 #include "ns3/routing-bench-arm.h"
 #include "ns3/termite-helper.h"
+#include "ns3/termite-routing-protocol.h"
 
 namespace ns3 {
 namespace termite {
@@ -27,6 +28,22 @@ public:
     // InstallRouting only names the helper; the monitors TermiteHelper::Install
     // would add (a WifiLinkMonitor per wifi node) are added here instead.
     void AfterStack(bench::RunContext& run) override { SwarmMonitorHelper().Install(run.nodes); }
+    // A data packet dropped on Termite's own TTL reaches IPv4 as a no-route
+    // error; the arm books its fate as a TTL expiry, so ##DROPID##'s termTtl
+    // counts it (#6 B1; swarm-routing/sim-tools#507). It writes the
+    // harness's book only: no event, no traffic.
+    void ConnectTraces(bench::RunContext& run, bench::Measurement& m) override {
+        bench::Measurement* mp = &m;
+        for (uint32_t i = 0; i < run.nodes.GetN(); ++i) {
+            Ptr<RoutingProtocol> p = run.nodes.Get(i)->GetObject<RoutingProtocol>();
+            if (!p) continue;
+            p->TraceConnectWithoutContext(
+                "TtlDrop", Callback<void, const Ipv4Header&, Ptr<const Packet>>(
+                               [mp](const Ipv4Header& ip, Ptr<const Packet> pkt) {
+                                   mp->BookPacketFate(ip, pkt, bench::PacketFate::Ttl);
+                               }));
+        }
+    }
 
 private:
     TermiteHelper m_helper;
