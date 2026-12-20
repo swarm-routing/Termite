@@ -21,7 +21,12 @@ run-name: ${{ inputs.label || inputs.cell || 'benchmark cell' }}
 #   - swarm-core at the commit swarm-core.lock names (its release's tag; a
 #     cell's build mode takes a commit): the `swarm-core / pin` check fails
 #     when this line names another, and org-bot's lock bump moves it too;
-#   - routing-bench (the harness) at an ns3-tools commit, bumped by PR.
+#   - routing-bench (the harness) at an ns3-tools commit, bumped by PR;
+#   - adaptive: AntHocNet's adaptive module (GPL-2.0-only, built from
+#     AntHocNet's own tree, nothing copied here), for run H1's baseline arm B,
+#     registered as `termite-ahn` (#6, #59 repo choice). Pinned at the commit
+#     where its headers and log components stop clashing with this module's
+#     (swarm-routing/AntHocNet#1374, swarm-routing/AntHocNet#1377).
 #
 # The safe pattern of the reusable workflow's header (swarm-routing/.github#160):
 # workflow_dispatch only, `contents: read, packages: read`, no secrets passed,
@@ -76,3 +81,4 @@ jobs:
       dependencies: |
         swarm-core=swarm-routing/swarm-adapter-ns3@8181a491cff4dbde8b0fdd7b11278fc022b0a172
         routing-bench=swarm-routing/sim-tools@c0b32385ade735dc4a8cb1bf802e104c4e385713:ns3/routing-bench
+        adaptive=swarm-routing/AntHocNet@91875f769cfec41fdae48c190c3f0a04cddcb48d:ns3/baselines/adaptive
