@@ -1,0 +1,114 @@
+# Run H1: #5's H1 on #6's arm against the AntHocNet baseline, as
+# pre-registered on #6 (accepted 2026-12-09). New generation; no earlier plan
+# is edited.
+#
+# Record:
+#   - #5's pre-registration of record (comment 6757193490, accepted
+#     2026-11-10) fixes H1's clauses; Amendment 1 (comment 7482678376, accepted
+#     in comment 7484289895) fixes S's hops gate. Both are unchanged here.
+#   - the run's pre-registration: #6, comment 7553291033 (draft), accepted with
+#     the four recommendations in comment 7557907607; decision 3 as set in
+#     comment 7561106485; B1's route in comment 7561122716; B's build as a repo
+#     choice on #59, comments 7569094401, 7569105059 and 7577479300.
+#   - why: H1 on #6's run read NOT DECIDED from the registered cells
+#     (results/cells/anchor-s-amend1-a554afe/h1.txt, #298): no baseline S
+#     cell, and no per-seed TTL share for this arm.
+#
+# Arms (one routing-compare invocation per seed: same cell, same seed, same
+# movement):
+#   termite      T, this repository's arm at core::Config{} defaults
+#                (F = 2, duplicate list on, data TTL 32).
+#   termite-ahn  B, AntHocNet's adaptive `termite` arm at its defaults
+#                (F = 10, no duplicate list, IP TTL 64), from the `adaptive=`
+#                dependency of benchmark-cell.yml.
+#   aodv         ns-3 AODV with routing-bench's NS3-008 veto-all default:
+#                Amendment 1's paired hops gate and the manipulation check.
+#
+# Cells, seeds, blocks: S's endpoints only (#6 decision 4).
+#   s25 s250   --speed=X --speedMin=X, X in {25, 250} m/s, the a554afe base
+#              line, --protocols=termite,termite-ahn,aodv, seeds 1..25 in
+#              blocks of 5: 10 jobs, 75 arm-runs per cell.
+#   Cost: a 90 s, 250 m/s smoke of this cell on this image (one seed) gave
+#   wall times of termite 3.7 s, termite-ahn 14.4 s and aodv 71.2 s, so B
+#   adds about 19 % to a block. Stage 1's 250 m/s block took about 215 min
+#   with termite and aodv, which puts this one at about 256 min, under the
+#   cell's 340-minute step.
+#   T's four-speed S verdict stays anchor-s-amend1-a554afe's PASS (#295).
+#
+# Pins:
+#   - source_sha 5662a8a (main after #313): it carries #306 and #309, so T
+#     reports and books its own TTL drops, and it builds against routing-bench
+#     with BookPacketFate. This plan's PR adds only the `adaptive=` dependency
+#     and this file, so the Termite tree the cells build is the one the PR
+#     merges onto.
+#   - dependencies (benchmark-cell.yml at the dispatch ref):
+#     swarm-core@8181a491, routing-bench sim-tools c0b3238 (v1.3.0:
+#     BookPacketFate #507, NS3-008 #511), adaptive AntHocNet 91875f7 (headers
+#     and log components renamed, #1374 and #1377; arm `termite-ahn`).
+#   - image: the org lock's optimized ns-3.49 image, by digest.
+#   - freeze: true, ref: main. The dependency set lives in benchmark-cell.yml
+#     on main from this PR's merge on, so the frozen tag must name a commit of
+#     main at or after that merge. Agent sessions cannot create tags: before
+#     the first `dispatch`, the maintainer dispatches campaign-tag.yml with
+#     generation=anchor-h1-5662a8a and ref= main's head. The first `dispatch`
+#     then resolves `main`, and it adopts the tag only if main has not moved
+#     since. If main has moved, it refuses with "start a new generation".
+#
+# What the fates must report (sim-tools v1.3.0, ##DROPID##, every UDP arm):
+#   delivered termMac termRoute termTtl termOther termTx termAtNode unseen,
+#   per seed and per arm, read with `bench_parse --get <key> --from dropid
+#   --proto <arm> CELL`. The partition must close per seed with unseen=0: a
+#   seed that fails stops the reading. TTL share = termTtl / sum, MAC share =
+#   (termMac + termTx) / sum (#5). T's own-TTL drops land in termTtl through
+#   the arm's BookPacketFate booking (#309); B's IP TTL expiries are IP's.
+#
+# Reading, fixed now (#6 comment 7553291033 as accepted; Welch 95 % CI,
+# Welch-Satterthwaite df, 250 - 25 m/s unless a speed is named):
+#   S's rule per termite arm (Amendment 1): the PDR gate needs the arm's PDR
+#   to fall, CI below 0. The hops gate needs the DiD of (arm - aodv, paired by
+#   seed) to rise, CI above 0. PASS needs both; WRONG-WAY is either opposite
+#   with its CI excluding 0; MISS is anything else. Scored for B and T apart.
+#   Manipulation check: AODV's PDR falls 25 -> 250 m/s, CI excluding 0; if
+#   not, nothing below is read.
+#   H1 clause 1, on B: HOLDS if B MISSes, or if B PASSes with both mean TTL
+#   shares >= 40 % and the TTL-share Welch CI containing 0; else FAILS. A B
+#   WRONG-WAY makes it n/a.
+#   H1 clause 2: HOLDS if (T PASS and B not PASS), or if T's TTL share at
+#   25 m/s is below B's (Welch CI of T - B below 0).
+#   H1 supported iff clauses 1 and 2 both hold; not supported if either fails.
+#   H1(a): supported iff B MISSes, T PASSes, and T - B's TTL-share CI at
+#   25 m/s is below 0.
+#   H1(b) is not part of this run. B and T differ in F, the duplicate list and
+#   the TTL at once, so this run attributes a difference to that bundle.
+#   Reported, not gated: the MAC shares; T - B PDR and hops per speed, paired
+#   by seed (same invocation); ##ROUTE## against ##DROPID## hops.
+#   No top-up after looking. The verdict comes from a scripted reading
+#   (anchor_miss_verdict.py gains it in its own PR, with a self-test), never
+#   by hand.
+#
+#   P=tools/bench/campaigns/anchor-h1-5662a8a.yaml
+#   C="python3 ../sim-tools/python/ns3_tool/campaign.py"
+#   $C plan $P
+#   # the maintainer: campaign-tag.yml generation=anchor-h1-5662a8a ref=<main's head>
+#   $C dispatch $P --cap 4      # on the maintainer's word only
+#   $C collect $P --out .campaign/anchor-h1-5662a8a/cells
+generation: anchor-h1-5662a8a
+ref: main
+source_sha: 5662a8a996c1eb6f612d42941ad7824e415d24be
+repo: swarm-routing/Termite
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+control: termite
+freeze: true
+image: ghcr.io/swarm-routing/ns3-dev@sha256:3217557e1c56a2a3b951a9d98fbda84fd406b8d7cf1215de9436c69410d326ad
+
+arms:
+  termite: ""
+
+cells:
+  s25: {workflow: benchmark-cell.yml, blocks: [1, 6, 11, 16, 21], inputs: {harness: routing-compare, args: "--scenario=paper --runs=5 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=25 --speedMin=25 --protocols=termite,termite-ahn,aodv"}}
+  s250: {workflow: benchmark-cell.yml, blocks: [1, 6, 11, 16, 21], inputs: {harness: routing-compare, args: "--scenario=paper --runs=5 --nNodes=100 --time=600 --areaX=1250 --areaY=1250 --range=250 --propagation=range --mobility=rwp --pause=0 --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/termite-anchor.flows --diag --speed=250 --speedMin=250 --protocols=termite,termite-ahn,aodv"}}
+
+jobs:
+  - {arms: [termite], cells: "*"}
