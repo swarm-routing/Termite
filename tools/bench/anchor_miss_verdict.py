@@ -973,8 +973,38 @@ def partition_faults(dropid):
     return bad
 
 
+def h1run_cell_faults(name, speed, generation, text):
+    """Why a file is not the named cell of this run: its ##CONFIG## speed, its
+    ##PROV## ref, or a ##DROPID## (arm, seed) written twice (parse_dropid keeps
+    the last, so an earlier row would escape partition_faults)."""
+    why = []
+    # The run's ##CONFIG## line carries speed=; its 'attr' lines do not.
+    speeds = sorted(
+        {
+            kv(x)["speed"]
+            for x in text.splitlines()
+            if x.startswith("##CONFIG##") and "speed" in kv(x)
+        }
+    )
+    if speeds != [str(speed)]:
+        why.append(f"##CONFIG## speed {', '.join(speeds) or 'absent'}, expected {speed}")
+    refs = sorted(
+        {kv(m.group(1)).get("ref", "-") for x in text.splitlines() if (m := PROV.match(x))}
+    )
+    if refs != [f"campaign/{generation}"]:
+        why.append(f"##PROV## ref {', '.join(refs) or 'absent'}, expected campaign/{generation}")
+    seen, dup = set(), set()
+    for x in text.splitlines():
+        if m := DROPID.match(x):
+            key = (m.group(2), int(m.group(1)))
+            (dup if key in seen else seen).add(key)
+    why += [f"##DROPID## {a} seed {s} written more than once" for a, s in sorted(dup)]
+    return why
+
+
 def load_h1run(cells_dir, generation, bp):
-    """The two cells of run H1; stops on a hops disagreement or an open partition."""
+    """The two cells of run H1; stops on a file that is not its cell, a hops
+    disagreement or an open partition."""
     if not hasattr(bp, "parse_dropid"):
         sys.exit(
             "anchor_miss_verdict: --h1-run needs bench_parse.parse_dropid "
@@ -982,7 +1012,7 @@ def load_h1run(cells_dir, generation, bp):
         )
     cells, drops, provs, bad, open_ = {}, {}, [], [], []
     base = os.path.realpath(cells_dir)
-    for name, _ in H1RUN_CELLS:
+    for name, speed in H1RUN_CELLS:
         f = os.path.realpath(os.path.join(base, f"{name}-{generation}.txt"))
         if not f.startswith(base + os.sep):
             sys.exit(f"anchor_miss_verdict: cell {name}-{generation}.txt is outside {base}")
@@ -990,6 +1020,11 @@ def load_h1run(cells_dir, generation, bp):
             sys.exit(f"anchor_miss_verdict: missing cell {f}")
         with open(f, encoding="utf-8") as fh:
             text = fh.read()
+        if why := h1run_cell_faults(name, speed, generation, text):
+            sys.exit(
+                f"anchor_miss_verdict: {name}-{generation}.txt is not cell {name} of {generation}; "
+                "no verdict is read:\n" + "\n".join(f"  {w}" for w in why)
+            )
         arms, dr, prov, _, _ = parse_cell(text, bp)
         dropid = bp.parse_dropid(text)
         bad += [(name, *b) for b in amend1_hops(arms, dropid)]
@@ -1481,6 +1516,9 @@ def _h1run_run(
     aodv_falls=True,
     unseen=None,
     short=None,
+    swap=False,
+    dup=None,
+    ref=None,
 ):
     """Write run H1's two cells, read them; the reading's text.
 
@@ -1488,18 +1526,24 @@ def _h1run_run(
     10 pp, B's 4, AODV's 12 (none with aodv_falls=False). b_ttl / t_ttl: the
     TTL share in % at (25, 250) m/s, per seed out of 1000 terminal fates.
     unseen: (cell, arm, seed) written with unseen=3; short: (cell, arm) with
-    seeds 1..24 only."""
+    seeds 1..24 only; swap: the two cells' files exchanged; dup: (cell, arm,
+    seed) whose ##DROPID## row is preceded by a copy with unseen=3; ref: the
+    ##PROV## ref (default campaign/<generation>)."""
     gen = "selftest-h1run"
     lo = [30.0 + (i % 5) * 0.4 for i in range(25)]
+    names = [n for n, _ in H1RUN_CELLS][:: -1 if swap else 1]
     with tempfile.TemporaryDirectory() as d:
-        for j, (name, sp) in enumerate(H1RUN_CELLS):
+        for j, ((_, sp), name) in enumerate(zip(H1RUN_CELLS, names)):
             k = (sp - 25) / 225
             base_hops = {"aodv": 2.6, T_ARM: 2.5, B_ARM: 8.0}
             rise = {"aodv": 0.0, T_ARM: t_rise, B_ARM: b_rise}
             noise = {"aodv": 4, T_ARM: 3, B_ARM: 5}
             fall = {"aodv": 12.0 if aodv_falls else 0.0, T_ARM: 10.0, B_ARM: 4.0}
             ttl = {"aodv": 0.0, T_ARM: t_ttl[j], B_ARM: b_ttl[j]}
-            lines = []
+            lines = [
+                f"##CONFIG## scenario=paper speed={sp} speedMin={sp}",
+                "##CONFIG## attr routing-bench::aodv::IcmpNoRoute=veto-all",
+            ]
             for arm in H1RUN_ARMS:
                 for i in range(25):
                     s = i + 1
@@ -1511,13 +1555,16 @@ def _h1run_run(
                     )
                     lines.append(f"##ROUTE## {s} {arm} 1.0 2.0 0 0.3 2.0 100 {hv:.4f} {hv:.4f}")
                     tt = round(ttl[arm] * 10) + (i % 3 if ttl[arm] else 0)
-                    un = 3 if unseen == (name, arm, s) else 0
-                    lines.append(
+                    row = (
                         f"##DROPID## {s} {arm} hopsMean={hv:.4f} hopsN=100 delivered=100 termMac=200 "
-                        f"termRoute={600 - tt} termTtl={tt} termOther=0 termTx=100 termAtNode=0 unseen={un}"
+                        f"termRoute={600 - tt} termTtl={tt} termOther=0 termTx=100 termAtNode=0 unseen="
                     )
+                    if dup == (name, arm, s):
+                        lines.append(row + "3")
+                    lines.append(row + ("3" if unseen == (name, arm, s) else "0"))
             lines.append(
-                "##PROV## commit=abc image=img@sha256:0 base_tag=img:t modules=termite@abc"
+                f"##PROV## commit=abc ref={ref or 'campaign/' + gen} image=img@sha256:0 "
+                "base_tag=img:t modules=termite@abc"
             )
             with open(os.path.join(d, f"{name}-{gen}.txt"), "w", encoding="utf-8") as fh:
                 fh.write("\n".join(lines) + "\n")
@@ -1609,6 +1656,27 @@ def _self_test_h1run(bp, su):
         assert "does not close on 1 seed(s)" in msg and "s25 termite seed 7: unseen=3" in msg, msg
     else:
         raise AssertionError("self-test: an open partition did not stop the reading")
+    # A file that is not its cell stops the reading: the two exchanged, an
+    # earlier duplicate ##DROPID## row, a cell of another campaign.
+    for kw, want in (
+        ({"swap": True}, "s25-selftest-h1run.txt is not cell s25 of selftest-h1run"),
+        ({"swap": True}, "##CONFIG## speed 250, expected 25"),
+        ({"dup": ("s250", T_ARM, 7)}, "##DROPID## termite seed 7 written more than once"),
+        (
+            {"ref": "campaign/other"},
+            "##PROV## ref campaign/other, expected campaign/selftest-h1run",
+        ),
+    ):
+        try:
+            _h1run_run(bp, su, 4.5, **kw)
+        except SystemExit as e:
+            assert want in str(e.code), (kw, e.code)
+        else:
+            raise AssertionError(f"self-test: {kw} did not stop the reading")
+    assert h1run_cell_faults("s25", 25, "g", "") == [
+        "##CONFIG## speed absent, expected 25",
+        "##PROV## ref absent, expected campaign/g",
+    ]
     assert partition_faults({"x": {1: {"delivered": "1"}}})[0][2].startswith("no termMac")
     assert "not a count" in partition_faults({"x": {1: dict.fromkeys(TERMINAL, "-1")}})[0][2]
 
