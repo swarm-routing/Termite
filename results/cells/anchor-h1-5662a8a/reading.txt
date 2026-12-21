@@ -1,0 +1,69 @@
+run H1 reading, generation anchor-h1-5662a8a (#6, comment 7553291033, accepted in comment 7557907607; S's rule under #5's Amendment 1)
+##PROV## commit (10 job(s)): 5662a8a996c1eb6f612d42941ad7824e415d24be
+##PROV## image (10 job(s)): ghcr.io/swarm-routing/ns3-dev@sha256:3217557e1c56a2a3b951a9d98fbda84fd406b8d7cf1215de9436c69410d326ad
+##PROV## base_tag (10 job(s)): ghcr.io/swarm-routing/ns3-dev:?
+##PROV## modules (10 job(s)): swarm-core@8181a491cff4dbde8b0fdd7b11278fc022b0a172,routing-bench@c0b32385ade735dc4a8cb1bf802e104c4e385713,adaptive@91875f769cfec41fdae48c190c3f0a04cddcb48d,termite@5662a8a996c1eb6f612d42941ad7824e415d24be
+hopsMean source: ##ROUTE## confirmed by ##DROPID## on 150 seed(s), ##DROPID## alone (no ##ROUTE## row) on 0, none on 0; 0 disagreeing
+terminal-fate partition: closes with unseen=0 on every ##DROPID## row; TTL share on 150 seed(s)
+
+Seeds
+  s25 termite: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+  s25 termite-ahn: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+  s25 aodv: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+  s250 termite: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+  s250 termite-ahn: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+  s250 aodv: seeds 1..25 (n=25), hops on 25 from ROUTE=DROPID
+
+Coverage (the registered sample: three arms on exactly seeds 1..25, pdr, hops and fates on each)
+  S endpoints: complete
+
+S's rule per termite arm (Amendment 1): 250 - 25 m/s, Welch; T = termite, B = termite-ahn
+  termite: per speed, mean ± SD (n)
+      25 m/s  pdr 30.31 ± 2.12 (25)   hops 2.533 ± 0.138 (25)
+     250 m/s  pdr 10.38 ± 1.15 (25)   hops 2.008 ± 0.075 (25)
+  termite-ahn: per speed, mean ± SD (n)
+      25 m/s  pdr 43.52 ± 1.63 (25)   hops 8.480 ± 0.388 (25)
+     250 m/s  pdr 40.02 ± 0.85 (25)   hops 11.610 ± 0.234 (25)
+  aodv: per speed, mean ± SD (n)
+      25 m/s  pdr 41.67 ± 3.13 (25)   hops 2.669 ± 0.082 (25)
+     250 m/s  pdr 11.20 ± 1.48 (25)   hops 1.289 ± 0.042 (25)
+  B (termite-ahn) PDR gate, 250 - 25 m/s (CI below 0): -3.50 [-4.25, -2.76] (df 36.2) pp -> PASS
+  B (termite-ahn) hops gate, DiD of termite-ahn - aodv paired by seed (CI above 0): +4.511 [+4.349, +4.673] (df 41.1) -> PASS
+  B (termite-ahn) S rule: PASS
+  T (termite) PDR gate, 250 - 25 m/s (CI below 0): -19.92 [-20.90, -18.95] (df 37.0) pp -> PASS
+  T (termite) hops gate, DiD of termite - aodv paired by seed (CI above 0): +0.856 [+0.803, +0.909] (df 42.4) -> PASS
+  T (termite) S rule: PASS
+  reported, not gated: each arm's own 250 - 25 m/s hops contrast
+    termite: hops Δ -0.525 [-0.588, -0.461] (df 36.9)
+    termite-ahn: hops Δ +3.131 [+2.947, +3.314] (df 39.4)
+    aodv: hops Δ -1.380 [-1.418, -1.343] (df 36.1)
+  reported, not gated: TTL-expiry and MAC shares of the terminal fates
+    s25 termite TTL-expiry share (##DROPID##): 0.00 ± 0.00 % (n=25)
+    s25 termite MAC share (##DROPID##): 59.26 ± 1.73 % (n=25)
+    s25 termite-ahn TTL-expiry share (##DROPID##): 35.11 ± 0.99 % (n=25)
+    s25 termite-ahn MAC share (##DROPID##): 17.35 ± 1.10 % (n=25)
+    s25 aodv TTL-expiry share (##DROPID##): 0.22 ± 0.05 % (n=25)
+    s25 aodv MAC share (##DROPID##): 29.68 ± 1.55 % (n=25)
+    s250 termite TTL-expiry share (##DROPID##): 0.00 ± 0.00 % (n=25)
+    s250 termite MAC share (##DROPID##): 86.49 ± 1.37 % (n=25)
+    s250 termite-ahn TTL-expiry share (##DROPID##): 6.24 ± 0.17 % (n=25)
+    s250 termite-ahn MAC share (##DROPID##): 52.28 ± 0.76 % (n=25)
+    s250 aodv TTL-expiry share (##DROPID##): 0.00 ± 0.01 % (n=25)
+    s250 aodv MAC share (##DROPID##): 71.60 ± 1.65 % (n=25)
+  reported, not gated: T - B paired by seed (one invocation per seed)
+      25 m/s pdr: -13.22 [-13.96, -12.47] (n=25), Wilcoxon p 1.31e-05 (normal)
+      25 m/s hops: -5.947 [-6.073, -5.820] (n=25), Wilcoxon p 5.96e-08 (exact)
+     250 m/s pdr: -29.64 [-30.16, -29.12] (n=25), Wilcoxon p 1.3e-05 (normal)
+     250 m/s hops: -9.602 [-9.687, -9.518] (n=25), Wilcoxon p 5.96e-08 (exact)
+
+Verdicts (run H1)
+  S rule, B (termite-ahn): PASS
+  S rule, T (termite): PASS
+  manipulation check, AODV PDR falls 25 -> 250 m/s with CI excluding 0: YES (-30.47 [-31.88, -29.06] (df 34.2) pp)
+
+H1 (#5's clauses as fixed for this run on #6)
+  H1 clause 1 (on B: B misses, or passes with both TTL shares >= 40 % and the 250 - 25 m/s TTL-share CI containing 0): FAILS (B passes; TTL share 35.11 / 6.24 %, not both >= 40 %; Δ -28.87 [-29.28, -28.45] (df 25.4) pp, excludes 0)
+  H1 clause 2 (T passes where B does not, or T's TTL share at 25 m/s is below B's, CI of T - B below 0): HOLDS (T's TTL share at 25 m/s below B's)
+  H1: NOT SUPPORTED (clause 1 fails)
+  H1(a) (B misses, T passes, T - B TTL share at 25 m/s CI below 0): NOT SUPPORTED (B PASS, T PASS; T - B TTL share at 25 m/s -35.11 [-35.52, -34.70] (df 24.0) pp)
+  H1(b): not part of this run (B and T differ in F, the duplicate list and the TTL at once)
