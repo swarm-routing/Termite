@@ -263,8 +263,9 @@ version: it is not this repository's anchor.
 
 **S is the Termite anchor** (2026-12-09). Under #5's Amendment 1, run S
 passes and the manipulation check holds. P's stage-1 PASS stands, so #5's
-outcome table gives H3: the v2.5.0 miss was power. H1 is still scored on #6's
-run. Sources: the verdict on #5
+outcome table gives H3: the v2.5.0 miss was power. H1 is not supported on
+#6's run (run H1 below; verdict accepted by the maintainer 2026-12-21), so run
+S stays the anchor of record. Sources: the verdict on #5
 ([comment 7540105464](https://github.com/swarm-routing/Termite/issues/5#issuecomment-7540105464)),
 recorded in #295 under
 [`results/cells/anchor-s-amend1-a554afe/`](../results/cells/anchor-s-amend1-a554afe/README.md).
@@ -295,6 +296,15 @@ History:
   every protocol moved to one ns-3.49 image.
 - **`anchor-s-amend1-a554afe`** (#291, recorded in #295): S PASS, the anchor
   above.
+- **Run H1, `anchor-h1-5662a8a`** (pre-registered on #6 in
+  [comment 7553291033](https://github.com/swarm-routing/Termite/issues/6#issuecomment-7553291033),
+  plan #314, read in #317, dfea2df; [recorded on #6](https://github.com/swarm-routing/Termite/issues/6#issuecomment-7898043865),
+  verdict accepted by the maintainer 2026-12-21). S's endpoint cells, seeds
+  1..25: AntHocNet's arm, this repository's arm and AODV. Both termite arms
+  pass S's rule. **H1 is NOT SUPPORTED** because clause 1 fails: AntHocNet's
+  arm's TTL-expiry share is below 40 % at both endpoints and falls with speed.
+  H1(a) is NOT SUPPORTED. The numbers are in
+  [`results/cells/anchor-h1-5662a8a/reading.txt`](../results/cells/anchor-h1-5662a8a/reading.txt).
 
 ## Open for #5
 
