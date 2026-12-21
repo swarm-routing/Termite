@@ -95,6 +95,21 @@ with AntHocNet's (the baseline), are UNDECIDABLE when no baseline S cell is
 read; H1(b) keeps stage 1's reading (S-F10 has no AODV). Without ``--h1`` the
 output is unchanged.
 
+Run H1 (``--h1-run``). The run pre-registered on #6 (comment 7553291033,
+accepted in comment 7557907607; tools/bench/campaigns/anchor-h1-5662a8a.yaml)
+puts AntHocNet's arm (B, ``termite-ahn``) beside this repository's (T,
+``termite``) and AODV in S's endpoint cells, seeds 1..25. S's Amendment 1
+rule is scored for B and T apart; the manipulation check is AODV's PDR fall.
+H1 clause 1 is read on B (HOLDS if B misses, or passes with both mean TTL
+shares >= 40 % and the 250 - 25 m/s TTL-share CI containing 0; n/a on a B
+WRONG-WAY), clause 2 holds if T passes where B does not or T's 25 m/s TTL
+share is below B's (Welch CI of T - B below 0), H1 is supported iff both
+hold, and H1(a) iff B misses, T passes and that CI is below 0. The TTL share
+is ``termTtl`` over the ``##DROPID##`` terminal fates; a row whose partition
+does not close (a terminal key missing, a value not a count, ``unseen`` not
+0) stops the reading, as a ``##ROUTE##`` / ``##DROPID##`` hops disagreement
+does.
+
 Usage:
     python3 -I tools/bench/anchor_miss_verdict.py --sim-tools ../sim-tools/python \\
         --cells .campaign/anchor-miss-609a069/cells --generation anchor-miss-609a069
@@ -102,6 +117,8 @@ Usage:
         --cells .campaign/anchor-s-amend1-af48768/cells --generation anchor-s-amend1-af48768
     python3 -I tools/bench/anchor_miss_verdict.py --sim-tools ../sim-tools/python --amendment 1 --h1 \\
         --cells results/cells/anchor-s-amend1-a554afe --generation anchor-s-amend1-a554afe
+    python3 -I tools/bench/anchor_miss_verdict.py --sim-tools ../sim-tools/python --h1-run \\
+        --cells results/cells/anchor-h1-5662a8a
     python3 -I tools/bench/anchor_miss_verdict.py --sim-tools ../sim-tools/python --self-test
 
 The self-test needs a sim-tools at swarm-routing/sim-tools 25d3091 or later
@@ -382,13 +399,8 @@ class Reading:
                     f"    {label} {arm} {name} share: not measured per seed (no terminal fates on ##DROPID##); {jl}"
                 )
 
-    def paired(self, label, cell, metric, nd):
-        t, a = cell.get("termite", {}), cell.get("aodv", {})
-        d = [
-            t[s][metric] - a[s][metric]
-            for s in sorted(set(t) & set(a))
-            if metric in t[s] and metric in a[s]
-        ]
+    def paired(self, label, cell, metric, nd, arm="termite", ref="aodv"):
+        d = paired_diffs(cell, metric, arm, ref)
         if len(d) < 2:
             return d
         m, h = self.su.t_ci(d)
@@ -843,9 +855,9 @@ def gate(w, up):
     return "MISS"
 
 
-def paired_diffs(cell, metric):
-    """termite - aodv per seed, over the seeds both arms have the metric on."""
-    t, a = cell.get("termite", {}), cell.get("aodv", {})
+def paired_diffs(cell, metric, arm="termite", ref="aodv"):
+    """arm - ref per seed, over the seeds both arms have the metric on."""
+    t, a = cell.get(arm, {}), cell.get(ref, {})
     return [
         t[s][metric] - a[s][metric]
         for s in sorted(set(t) & set(a))
@@ -927,6 +939,297 @@ def read_amend1(cells, drops, su, h1=False):
     if h1:
         p()
         out += h1_amend1(cells, s_v, manip, su)
+    return out
+
+
+# --- run H1 (#6, comment 7553291033, accepted in 7557907607) -----------------
+
+H1RUN_GENERATION = "anchor-h1-5662a8a"
+# S's endpoints only (#6 decision 4), seeds 1..25 (tools/bench/campaigns/anchor-h1-5662a8a.yaml).
+H1RUN_CELLS = (S_CELLS[0], S_CELLS[-1])
+T_ARM, B_ARM = "termite", "termite-ahn"
+H1RUN_ARMS = (T_ARM, B_ARM, "aodv")
+
+
+def partition_faults(dropid):
+    """(arm, seed, why) for every ##DROPID## row whose terminal-fate partition does not close.
+
+    sim-tools docs/markers.md: the partition closes per seed, ``unseen`` being
+    the offered packets no hook booked; the plan requires every terminal key
+    on the row, each a non-negative integer, and unseen = 0.
+    """
+    bad = []
+    for arm, rows in dropid.items():
+        for seed, d in rows.items():
+            miss = [k for k in TERMINAL if k not in d]
+            if miss:
+                bad.append((arm, seed, f"no {', '.join(miss)}"))
+                continue
+            neg = [k for k in TERMINAL if not d[k].isdigit()]
+            if neg:
+                bad.append((arm, seed, "not a count: " + ", ".join(f"{k}={d[k]}" for k in neg)))
+            elif int(d["unseen"]) != 0:
+                bad.append((arm, seed, f"unseen={d['unseen']}"))
+    return bad
+
+
+def h1run_cell_faults(name, speed, generation, text):
+    """Why a file is not the named cell of this run: its ##CONFIG## speed, its
+    ##PROV## ref, or a ##DROPID## (arm, seed) written twice (parse_dropid keeps
+    the last, so an earlier row would escape partition_faults)."""
+    why = []
+    # The run's ##CONFIG## line carries speed=; its 'attr' lines do not.
+    speeds = sorted(
+        {
+            kv(x)["speed"]
+            for x in text.splitlines()
+            if x.startswith("##CONFIG##") and "speed" in kv(x)
+        }
+    )
+    if speeds != [str(speed)]:
+        why.append(f"##CONFIG## speed {', '.join(speeds) or 'absent'}, expected {speed}")
+    refs = sorted(
+        {kv(m.group(1)).get("ref", "-") for x in text.splitlines() if (m := PROV.match(x))}
+    )
+    if refs != [f"campaign/{generation}"]:
+        why.append(f"##PROV## ref {', '.join(refs) or 'absent'}, expected campaign/{generation}")
+    seen, dup = set(), set()
+    for x in text.splitlines():
+        if m := DROPID.match(x):
+            key = (m.group(2), int(m.group(1)))
+            (dup if key in seen else seen).add(key)
+    why += [f"##DROPID## {a} seed {s} written more than once" for a, s in sorted(dup)]
+    return why
+
+
+def load_h1run(cells_dir, generation, bp):
+    """The two cells of run H1; stops on a file that is not its cell, a hops
+    disagreement or an open partition."""
+    if not hasattr(bp, "parse_dropid"):
+        sys.exit(
+            "anchor_miss_verdict: --h1-run needs bench_parse.parse_dropid "
+            "(swarm-routing/sim-tools 25d3091 or later)"
+        )
+    cells, drops, provs, bad, open_ = {}, {}, [], [], []
+    base = os.path.realpath(cells_dir)
+    for name, speed in H1RUN_CELLS:
+        f = os.path.realpath(os.path.join(base, f"{name}-{generation}.txt"))
+        if not f.startswith(base + os.sep):
+            sys.exit(f"anchor_miss_verdict: cell {name}-{generation}.txt is outside {base}")
+        if not os.path.isfile(f):
+            sys.exit(f"anchor_miss_verdict: missing cell {f}")
+        with open(f, encoding="utf-8") as fh:
+            text = fh.read()
+        if why := h1run_cell_faults(name, speed, generation, text):
+            sys.exit(
+                f"anchor_miss_verdict: {name}-{generation}.txt is not cell {name} of {generation}; "
+                "no verdict is read:\n" + "\n".join(f"  {w}" for w in why)
+            )
+        arms, dr, prov, _, _ = parse_cell(text, bp)
+        dropid = bp.parse_dropid(text)
+        bad += [(name, *b) for b in amend1_hops(arms, dropid)]
+        open_ += [(name, *b) for b in partition_faults(dropid)]
+        cells[name], drops[name] = arms, dr
+        provs += prov
+    if bad:
+        sys.exit(
+            "anchor_miss_verdict: ##ROUTE## and ##DROPID## hopsMean disagree, or are not finite, on "
+            f"{len(bad)} seed(s); no verdict is read:\n"
+            + "\n".join(
+                f"  {n} {a} seed {s}: ##ROUTE## {'-' if r is None else f'{r:.4f}'}, ##DROPID## {d:.4f}"
+                for n, a, s, r, d in bad
+            )
+        )
+    if open_:
+        sys.exit(
+            f"anchor_miss_verdict: the terminal-fate partition does not close on {len(open_)} seed(s) "
+            "(the plan: unseen = 0 on every seed); no verdict is read:\n"
+            + "\n".join(f"  {n} {a} seed {s}: {why}" for n, a, s, why in open_)
+        )
+    return cells, drops, provs
+
+
+def coverage_h1run(cells):
+    """What keeps run H1 from its registered sample (empty = complete)."""
+    want, why = set(SEEDS["S"]), []
+    for name, _ in H1RUN_CELLS:
+        for arm in H1RUN_ARMS:
+            rows = cells.get(name, {}).get(arm, {})
+            got = set(rows)
+            if got != want:
+                miss, extra = sorted(want - got), sorted(got - want)
+                why.append(
+                    f"{name} {arm}: seeds missing {miss or '-'}, unregistered {extra or '-'}"
+                )
+            for key, what in (
+                ("pdr", "pdr"),
+                ("hops", "##DROPID## hopsMean"),
+                ("ttl", "terminal fates"),
+            ):
+                no = sorted(s for s in got & want if key not in rows[s])
+                if no:
+                    why.append(f"{name} {arm}: no {what} on seeds {no}")
+    return why
+
+
+def h1run_clause1(b_v, ttl_lo, ttl_hi, w):
+    """Clause 1 on B (#6 decision 1): B misses, or passes with both TTL shares >= 40 % and flat."""
+    if b_v == "MISS":
+        return "HOLDS (B misses)"
+    if b_v == "WRONG-WAY":
+        return "n/a: B is WRONG-WAY"
+    if b_v != "PASS":
+        return f"UNDECIDABLE (B {b_v})"
+    if w is None:
+        return "UNDECIDABLE (B passes; the TTL share has fewer than two seeds at an endpoint)"
+    flat = w[1] <= 0 <= w[2]
+    floor = min(ttl_lo, ttl_hi) >= H1_TTL_FLOOR
+    c1 = "HOLDS" if flat and floor else "FAILS"
+    return (
+        f"{c1} (B passes; TTL share {ttl_lo:.2f} / {ttl_hi:.2f} %, "
+        f"{'both' if floor else 'not both'} >= {H1_TTL_FLOOR:.0f} %; Δ {fmt_ci(w)} pp, "
+        f"{'contains' if flat else 'excludes'} 0)"
+    )
+
+
+def h1run_clause2(t_v, b_v, w25):
+    """Clause 2: T passes where B does not, or T's 25 m/s TTL share is below B's (CI of T - B below 0)."""
+    by_pass = t_v == "PASS" and b_v != "PASS"
+    by_ttl = w25 is not None and w25[2] < 0
+    if by_pass or by_ttl:
+        why = []
+        if by_pass:
+            why.append(f"T PASS, B {b_v}")
+        if by_ttl:
+            why.append("T's TTL share at 25 m/s below B's")
+        return "HOLDS (" + "; ".join(why) + ")"
+    if w25 is None:
+        return f"UNDECIDABLE (T {t_v}, B {b_v}; no 25 m/s TTL-share CI)"
+    return f"FAILS (T {t_v}, B {b_v}; T - B TTL share at 25 m/s {fmt_ci(w25)} pp, not below 0)"
+
+
+def h1run_verdict(c1, c2):
+    if c1.startswith("n/a"):
+        return f"NOT READ (clause 1: {c1})"
+    if c1.startswith("FAILS") or c2.startswith("FAILS"):
+        return (
+            "NOT SUPPORTED ("
+            + ", ".join(f"clause {i} fails" for i, c in ((1, c1), (2, c2)) if c.startswith("FAILS"))
+            + ")"
+        )
+    if c1.startswith("HOLDS") and c2.startswith("HOLDS"):
+        return "SUPPORTED (clauses 1 and 2 hold)"
+    return "NOT DECIDED (a clause is undecidable)"
+
+
+def h1run_a(t_v, b_v, w25):
+    """H1(a): B misses, T passes, and T - B's TTL-share CI at 25 m/s is below 0."""
+    ok = b_v == "MISS" and t_v == "PASS" and w25 is not None and w25[2] < 0
+    ci = fmt_ci(w25)
+    return f"{'SUPPORTED' if ok else 'NOT SUPPORTED'} (B {b_v}, T {t_v}; T - B TTL share at 25 m/s {ci} pp)"
+
+
+def read_h1run(cells, drops, su):
+    out = []
+    r = Reading(cells, su, out)
+    r.drops = drops
+    p = r.p
+    why = coverage_h1run(cells)
+    src = [
+        row.get("hops_src", "-")
+        for c in cells.values()
+        for rows in c.values()
+        for row in rows.values()
+    ]
+    p(
+        f"hopsMean source: ##ROUTE## confirmed by ##DROPID## on {src.count('ROUTE=DROPID')} seed(s), "
+        f"##DROPID## alone (no ##ROUTE## row) on {src.count('DROPID')}, none on {src.count('-')}; 0 disagreeing"
+    )
+    n_fate = sum(
+        1 for c in cells.values() for rows in c.values() for row in rows.values() if "ttl" in row
+    )
+    p(
+        f"terminal-fate partition: closes with unseen=0 on every ##DROPID## row; TTL share on {n_fate} seed(s)"
+    )
+    p()
+    p("Seeds")
+    for name, _ in H1RUN_CELLS:
+        for arm in H1RUN_ARMS:
+            r.seeds_line(name, cells[name], arm, SEEDS["S"])
+    p()
+    p(
+        "Coverage (the registered sample: three arms on exactly seeds 1..25, pdr, hops and fates on each)"
+    )
+    p(f"  S endpoints: {'complete' if not why else 'INCOMPLETE, verdicts ' + UNAVAILABLE}")
+    for w in why:
+        p(f"    {w}")
+    p()
+
+    lo, hi = cells["s25"], cells["s250"]
+    p("S's rule per termite arm (Amendment 1): 250 - 25 m/s, Welch; T = termite, B = termite-ahn")
+    for arm in H1RUN_ARMS:
+        r.per_speed(H1RUN_CELLS, arm)
+    v = {}
+    for tag, arm in (("B", B_ARM), ("T", T_ARM)):
+        wp = welch(values(lo, arm, "pdr"), values(hi, arm, "pdr"), su)
+        wd = welch(paired_diffs(lo, "hops", arm), paired_diffs(hi, "hops", arm), su)
+        v[tag] = UNAVAILABLE if why else rule(wp, wd)
+        p(
+            f"  {tag} ({arm}) PDR gate, 250 - 25 m/s (CI below 0): {fmt_ci(wp)} pp -> {gate(wp, False)}"
+        )
+        p(
+            f"  {tag} ({arm}) hops gate, DiD of {arm} - aodv paired by seed (CI above 0): "
+            f"{fmt_ci(wd, 3)} -> {gate(wd, True)}"
+        )
+        p(f"  {tag} ({arm}) S rule: {v[tag]}")
+    p("  reported, not gated: each arm's own 250 - 25 m/s hops contrast")
+    for arm in H1RUN_ARMS:
+        w = welch(values(lo, arm, "hops"), values(hi, arm, "hops"), su)
+        p(f"    {arm}: hops Δ {fmt_ci(w, 3)}")
+    p("  reported, not gated: TTL-expiry and MAC shares of the terminal fates")
+    for name, _ in H1RUN_CELLS:
+        for arm in H1RUN_ARMS:
+            r.shares(name, cells[name], arm)
+    p("  reported, not gated: T - B paired by seed (one invocation per seed)")
+    for name, speed in H1RUN_CELLS:
+        for metric, nd in (("pdr", 2), ("hops", 3)):
+            r.paired(f"{speed:>4} m/s", cells[name], metric, nd, T_ARM, B_ARM)
+    p()
+
+    a_p = welch(values(lo, "aodv", "pdr"), values(hi, "aodv", "pdr"), su)
+    manip = not why and a_p is not None and a_p[2] < 0
+    mtxt = UNAVAILABLE if why else ("YES" if manip else "NO")
+    p("Verdicts (run H1)")
+    p(f"  S rule, B (termite-ahn): {v['B']}")
+    p(f"  S rule, T (termite): {v['T']}")
+    p(
+        f"  manipulation check, AODV PDR falls 25 -> 250 m/s with CI excluding 0: {mtxt} ({fmt_ci(a_p)} pp)"
+    )
+    p()
+    p("H1 (#5's clauses as fixed for this run on #6)")
+    if why or not manip:
+        reason = "incomplete sample" if why else "manipulation check failed"
+        for k in ("H1 clause 1 (on B)", "H1 clause 2", "H1", "H1(a)"):
+            p(f"  {k}: NOT READ ({reason})")
+    else:
+        ttl = {(n, a): values(cells[n], a, "ttl") for n, _ in H1RUN_CELLS for a in (T_ARM, B_ARM)}
+        wb = welch(ttl[("s25", B_ARM)], ttl[("s250", B_ARM)], su)
+        w25 = welch(ttl[("s25", B_ARM)], ttl[("s25", T_ARM)], su)
+        c1 = h1run_clause1(v["B"], mean(ttl[("s25", B_ARM)]), mean(ttl[("s250", B_ARM)]), wb)
+        c2 = h1run_clause2(v["T"], v["B"], w25)
+        p(
+            f"  H1 clause 1 (on B: B misses, or passes with both TTL shares >= {H1_TTL_FLOOR:.0f} % and "
+            f"the 250 - 25 m/s TTL-share CI containing 0): {c1}"
+        )
+        p(
+            "  H1 clause 2 (T passes where B does not, or T's TTL share at 25 m/s is below B's, "
+            f"CI of T - B below 0): {c2}"
+        )
+        p(f"  H1: {h1run_verdict(c1, c2)}")
+        p(
+            f"  H1(a) (B misses, T passes, T - B TTL share at 25 m/s CI below 0): {h1run_a(v['T'], v['B'], w25)}"
+        )
+    p("  H1(b): not part of this run (B and T differ in F, the duplicate list and the TTL at once)")
     return out
 
 
@@ -1203,6 +1506,181 @@ def _self_test_amend1(bp, su):
     assert gate((-1, -2, -0.1, 9), False) == "PASS" and gate((0, -1, 1, 9), True) == "MISS"
 
 
+def _h1run_run(
+    bp,
+    su,
+    b_rise,
+    t_rise=0.9,
+    b_ttl=(35.0, 6.0),
+    t_ttl=(0.0, 0.0),
+    aodv_falls=True,
+    unseen=None,
+    short=None,
+    swap=False,
+    dup=None,
+    ref=None,
+):
+    """Write run H1's two cells, read them; the reading's text.
+
+    Each arm's hops DiD against AODV is b_rise (B) / t_rise (T); T's PDR falls
+    10 pp, B's 4, AODV's 12 (none with aodv_falls=False). b_ttl / t_ttl: the
+    TTL share in % at (25, 250) m/s, per seed out of 1000 terminal fates.
+    unseen: (cell, arm, seed) written with unseen=3; short: (cell, arm) with
+    seeds 1..24 only; swap: the two cells' files exchanged; dup: (cell, arm,
+    seed) whose ##DROPID## row is preceded by a copy with unseen=3; ref: the
+    ##PROV## ref (default campaign/<generation>)."""
+    gen = "selftest-h1run"
+    lo = [30.0 + (i % 5) * 0.4 for i in range(25)]
+    names = [n for n, _ in H1RUN_CELLS][:: -1 if swap else 1]
+    with tempfile.TemporaryDirectory() as d:
+        for j, ((_, sp), name) in enumerate(zip(H1RUN_CELLS, names)):
+            k = (sp - 25) / 225
+            base_hops = {"aodv": 2.6, T_ARM: 2.5, B_ARM: 8.0}
+            rise = {"aodv": 0.0, T_ARM: t_rise, B_ARM: b_rise}
+            noise = {"aodv": 4, T_ARM: 3, B_ARM: 5}
+            fall = {"aodv": 12.0 if aodv_falls else 0.0, T_ARM: 10.0, B_ARM: 4.0}
+            ttl = {"aodv": 0.0, T_ARM: t_ttl[j], B_ARM: b_ttl[j]}
+            lines = [
+                f"##CONFIG## scenario=paper speed={sp} speedMin={sp}",
+                "##CONFIG## attr routing-bench::aodv::IcmpNoRoute=veto-all",
+            ]
+            for arm in H1RUN_ARMS:
+                for i in range(25):
+                    s = i + 1
+                    if short == (name, arm) and s == 25:
+                        continue
+                    hv = base_hops[arm] + (rise[arm] - 1.0) * k + (i % noise[arm]) * 0.05
+                    lines.append(
+                        f"##RUN## {s} {arm} {lo[i] - fall[arm] * k} 40.0 1000.0 5.0 0.5 60.0 inf inf 0.3"
+                    )
+                    lines.append(f"##ROUTE## {s} {arm} 1.0 2.0 0 0.3 2.0 100 {hv:.4f} {hv:.4f}")
+                    tt = round(ttl[arm] * 10) + (i % 3 if ttl[arm] else 0)
+                    row = (
+                        f"##DROPID## {s} {arm} hopsMean={hv:.4f} hopsN=100 delivered=100 termMac=200 "
+                        f"termRoute={600 - tt} termTtl={tt} termOther=0 termTx=100 termAtNode=0 unseen="
+                    )
+                    if dup == (name, arm, s):
+                        lines.append(row + "3")
+                    lines.append(row + ("3" if unseen == (name, arm, s) else "0"))
+            lines.append(
+                f"##PROV## commit=abc ref={ref or 'campaign/' + gen} image=img@sha256:0 "
+                "base_tag=img:t modules=termite@abc"
+            )
+            with open(os.path.join(d, f"{name}-{gen}.txt"), "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+        cells, drops, _ = load_h1run(d, gen, bp)
+        return "\n".join(read_h1run(cells, drops, su))
+
+
+def _self_test_h1run(bp, su):
+    # The shape of anchor-h1-5662a8a: both pass, B's TTL share falls 35 -> 6 %.
+    text = _h1run_run(bp, su, 4.5)
+    _has(
+        text,
+        [
+            "##ROUTE## confirmed by ##DROPID## on 150 seed(s)",
+            "TTL share on 150 seed(s)",
+            "S endpoints: complete",
+            "B (termite-ahn) hops gate, DiD of termite-ahn - aodv paired by seed (CI above 0): +4.500",
+            "S rule, B (termite-ahn): PASS",
+            "S rule, T (termite): PASS",
+            "manipulation check, AODV PDR falls 25 -> 250 m/s with CI excluding 0: YES",
+            "H1 clause 1 (on B: B misses, or passes with both TTL shares >= 40 % and the 250 - 25 m/s "
+            "TTL-share CI containing 0): FAILS (B passes; TTL share 35.10 / 6.10 %, not both >= 40 %",
+            "excludes 0)",
+            "): HOLDS (T's TTL share at 25 m/s below B's)",
+            "H1: NOT SUPPORTED (clause 1 fails)",
+            "H1(a) (B misses, T passes, T - B TTL share at 25 m/s CI below 0): NOT SUPPORTED (B PASS, T PASS;",
+            "s25 termite-ahn TTL-expiry share (##DROPID##): 35.10",
+            "250 m/s pdr: -6.00",
+        ],
+        absent=(UNAVAILABLE, "NOT READ"),
+    )
+    # B misses, T passes with a lower TTL share: H1 and H1(a) supported.
+    _has(
+        _h1run_run(bp, su, 0.0),
+        [
+            "S rule, B (termite-ahn): MISS",
+            "): HOLDS (B misses)",
+            "): HOLDS (T PASS, B MISS; T's TTL share at 25 m/s below B's)",
+            "H1: SUPPORTED (clauses 1 and 2 hold)",
+            "CI below 0): SUPPORTED (B MISS, T PASS;",
+        ],
+    )
+    # B passes with a flat TTL share >= 40 %; T's is higher: clause 1 holds, 2 fails.
+    _has(
+        _h1run_run(bp, su, 4.5, b_ttl=(45.0, 45.0), t_ttl=(50.0, 50.0)),
+        [
+            "): HOLDS (B passes; TTL share 45.10 / 45.10 %, both >= 40 %;",
+            "contains 0)",
+            "): FAILS (T PASS, B PASS; T - B TTL share at 25 m/s +5.00",
+            "H1: NOT SUPPORTED (clause 2 fails)",
+        ],
+    )
+    # B WRONG-WAY: clause 1 n/a, H1 not read; H1(a) is not supported.
+    _has(
+        _h1run_run(bp, su, -1.0),
+        [
+            "S rule, B (termite-ahn): WRONG-WAY",
+            "): n/a: B is WRONG-WAY",
+            "H1: NOT READ (clause 1: n/a",
+            "CI below 0): NOT SUPPORTED (B WRONG-WAY, T PASS;",
+        ],
+    )
+    # AODV flat: the manipulation check fails, nothing of H1 is read.
+    _has(
+        _h1run_run(bp, su, 4.5, aodv_falls=False),
+        [
+            "with CI excluding 0: NO",
+            "H1 clause 1 (on B): NOT READ (manipulation check failed)",
+            "H1(a): NOT READ (manipulation check failed)",
+        ],
+        absent=("SUPPORTED (",),
+    )
+    # A seed short: UNAVAILABLE, H1 not read.
+    _has(
+        _h1run_run(bp, su, 4.5, short=("s250", B_ARM)),
+        [
+            "s250 termite-ahn: seeds missing [25]",
+            "S endpoints: INCOMPLETE, verdicts UNAVAILABLE",
+            "S rule, B (termite-ahn): UNAVAILABLE",
+            "manipulation check, AODV PDR falls 25 -> 250 m/s with CI excluding 0: UNAVAILABLE",
+            "H1: NOT READ (incomplete sample)",
+        ],
+    )
+    # An open partition stops the reading.
+    try:
+        _h1run_run(bp, su, 4.5, unseen=("s25", T_ARM, 7))
+    except SystemExit as e:
+        msg = str(e.code)
+        assert "does not close on 1 seed(s)" in msg and "s25 termite seed 7: unseen=3" in msg, msg
+    else:
+        raise AssertionError("self-test: an open partition did not stop the reading")
+    # A file that is not its cell stops the reading: the two exchanged, an
+    # earlier duplicate ##DROPID## row, a cell of another campaign.
+    for kw, want in (
+        ({"swap": True}, "s25-selftest-h1run.txt is not cell s25 of selftest-h1run"),
+        ({"swap": True}, "##CONFIG## speed 250, expected 25"),
+        ({"dup": ("s250", T_ARM, 7)}, "##DROPID## termite seed 7 written more than once"),
+        (
+            {"ref": "campaign/other"},
+            "##PROV## ref campaign/other, expected campaign/selftest-h1run",
+        ),
+    ):
+        try:
+            _h1run_run(bp, su, 4.5, **kw)
+        except SystemExit as e:
+            assert want in str(e.code), (kw, e.code)
+        else:
+            raise AssertionError(f"self-test: {kw} did not stop the reading")
+    assert h1run_cell_faults("s25", 25, "g", "") == [
+        "##CONFIG## speed absent, expected 25",
+        "##PROV## ref absent, expected campaign/g",
+    ]
+    assert partition_faults({"x": {1: {"delivered": "1"}}})[0][2].startswith("no termMac")
+    assert "not a count" in partition_faults({"x": {1: dict.fromkeys(TERMINAL, "-1")}})[0][2]
+
+
 def _has(text, items, absent=()):
     for m in items:
         assert m in text, f"self-test: missing {m!r} in:\n{text}"
@@ -1331,6 +1809,7 @@ def self_test(bp, su):
     w = welch([1.0, 2.0, 3.0], [2.0, 4.0, 6.0], su)
     assert abs(w[0] - 2.0) < 1e-12 and abs(w[3] - 2.94117647) < 1e-6, w
     _self_test_amend1(bp, su)
+    _self_test_h1run(bp, su)
     print("anchor_miss_verdict self-test: OK")
 
 
@@ -1352,16 +1831,34 @@ def main(argv=None):
         action="store_true",
         help="with --amendment 1: also score #5's H1 on #6's run (this repository's arm on S)",
     )
+    ap.add_argument(
+        "--h1-run",
+        action="store_true",
+        help=f"read run H1's cells (default generation {H1RUN_GENERATION}; #6, comment 7553291033)",
+    )
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args(argv)
     if a.h1 and a.amendment != "1":
         ap.error("--h1 needs --amendment 1 (stage 1 prints its H1 lines already)")
+    if a.h1_run and (a.amendment or a.h1):
+        ap.error("--h1-run takes neither --amendment nor --h1")
     bp, su = load_readers(a.sim_tools)
     if a.self_test:
         self_test(bp, su)
         return 0
     if not a.cells:
         ap.error("--cells is required (or --self-test)")
+    if a.h1_run:
+        gen = a.generation or H1RUN_GENERATION
+        cells, drops, provs = load_h1run(a.cells, gen, bp)
+        print(
+            f"run H1 reading, generation {gen} (#6, comment 7553291033, accepted in comment "
+            "7557907607; S's rule under #5's Amendment 1)"
+        )
+        for line in prov_lines(provs):
+            print(line)
+        print("\n".join(read_h1run(cells, drops, su)))
+        return 0
     if a.amendment == "1":
         gen = a.generation or AMEND1_GENERATION
         cells, drops, provs = load_amend1(a.cells, gen, bp)
