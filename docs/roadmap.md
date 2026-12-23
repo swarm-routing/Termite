@@ -133,5 +133,6 @@ criterion. No item is scheduled yet.
 Every published release with its Zenodo version DOI, read from Zenodo by swarm-routing/.github `tools/zenodo/zenodo.py shipped` (org-bot's `release-aftercare` task); never edit the block by hand.
 
 <!-- releases:shipped:begin (zenodo.py shipped --write; never edit by hand) -->
+- **v0.2.0** shipped 2026-12-23 ([release](https://github.com/swarm-routing/Termite/releases/tag/v0.2.0), Zenodo version DOI [10.5281/zenodo.25576958](https://doi.org/10.5281/zenodo.25576958))
 - **v0.1.0** shipped 2026-11-11 ([release](https://github.com/swarm-routing/Termite/releases/tag/v0.1.0), Zenodo version DOI [10.5281/zenodo.24124723](https://doi.org/10.5281/zenodo.24124723))
 <!-- releases:shipped:end -->
