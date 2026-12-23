@@ -99,16 +99,17 @@ docker run --rm -v "$PWD:/src/termite:ro" -v "$PWD/../swarm-adapter-ns3:/src/swa
 
 A passing suite prints `1 of 1 tests passed` for each module. CI also runs,
 on the image only: the delivery smoke (`routing-compare ... --protocols=termite`,
-see "Run"), the determinism case of `test.py -s termite` (no example yet), coverage for Codecov and SonarQube Cloud (report-only), and,
+see "Run"), the determinism gate (`termite-grid`, twice with seed 1 and once with seed 2), coverage for Codecov and SonarQube Cloud (report-only), and,
 weekly and on `main`, a canary leg that builds on swarm-core's and
 ns3-tools' `main` instead of their releases (it never fails the run).
 
 ## Run
 
-The module has no example yet: until the core can learn a destination it has
-not heard from, a fresh network delivers nothing, so `routing-compare` above
-only shows that the arm registers and runs clean (AGENTS.md "Build &
-verify").
+The example, `ns3/examples/termite-grid.cc`: three UDP flows across a fresh
+4 x 4 grid, no trail laid. The nodes find each other through hellos, seeds and
+route requests. Add `--run "termite-grid --seed=1"` to the
+`ns3-build-contrib` line above; it prints one `##FLOW##` line per flow and a
+`##TRACE##` hash.
 
 The harness arm: `routing-compare`, from swarm-routing/ns3-tools, runs `termite`
 on a scenario and prints the `##RUN##` line (delivery ratio, delay,
