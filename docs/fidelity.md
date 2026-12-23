@@ -315,9 +315,10 @@ AntHocNet's v2.5.0 cells (its arm, speeds drawn from U(1, S)): historical
 results, not run S, which uses fixed, scaled speeds (`### Anchor of record:
 run S` above).
 
-- **Arm deviations from ch. 4** that act at every speed (see the Differences
-  table): no duplicate list despite promiscuous reception (§4.3.9); F = 10 from
-  ch. 7; data TTL 64, not 32; continuous, not periodic, decay; dead-end and
+- **Arm deviations from ch. 4** that act at every speed (each with its expected
+  effect in the
+  [Differences table](#differences-from-anthocnets-termite-arm)): no duplicate
+  list despite promiscuous reception (§4.3.9); F = 10 from ch. 7; data TTL 64, not 32; continuous, not periodic, decay; dead-end and
   held packets kept up to 30 s; no control priority. The first two and the
   TTL bear directly on the hop-count metric. The missing duplicate list is the
   first suspect (maintainer decision 2026-11-10, [#4](https://github.com/swarm-routing/Termite/issues/4#issuecomment-6756868538)).
@@ -332,8 +333,9 @@ run S` above).
   2026-11-24 by [RW03]'s drop, the bounce kept as a default-off option,
   [#6](https://github.com/swarm-routing/Termite/issues/6#issuecomment-7142394274)). The arm took the
   constant, any known column, and a 30 s hold.
-- **Scenario deviations**: an 802.11 MAC instead of a perfect one; 20 of the
-  100 nodes sending instead of all 100; a reply flow instead of a
+- **Scenario deviations** (expected effects in the "scenario" rows of the same
+  [table](#differences-from-anthocnets-termite-arm)): an 802.11 MAC instead of
+  a perfect one; 20 of the 100 nodes sending instead of all 100; a reply flow instead of a
   per-delivery acknowledgement; speeds not scaled with the 25× field and
   drawn per leg from U(1, S), not fixed, so the anchor's long-run time-averaged
   1–6.34 m/s (an estimate) is 0.04–0.25 m/s on §4.4's scale (§4.4 ran 0–10 m/s, every node
