@@ -1,0 +1,79 @@
+# The return-flow run (#334), pre-registered. NOT dispatched: that needs the
+# maintainer's word, after this plan has merged.
+#
+# Question: does Termite lose about half of its packets on a static network
+# because the flows are one-way? Eq. 4.1 deposits for a packet's source only, so
+# after the RREP nothing refreshes the trail towards the destination of a one-way
+# flow; forwarding becomes close to a random walk, and the duplicate list ends it
+# (the split and the cause:
+# https://github.com/swarm-routing/Termite/issues/334#issuecomment-8039256922).
+# It replaces #334's A/B of the bounce option, which would measure nothing: none
+# of the 40 recorded runs reaches a dead end.
+#
+# Cells: the two cells of swarm-routing/benchmarks' global suite (the recorded
+# v0.2.0 run, swarm-routing/benchmarks#243), each with
+#   oneway   the suite's 20 one-way flows (fixtures/one-way.flows)
+#   return   the same 20 flows, each with its reverse at the same rate, 0.25 s
+#            later (fixtures/return-flow.flows; the form of the anchor's fixture,
+#            docs/fidelity.md "scenario section 4.4.1", the acknowledgement row)
+# Arms termite, aodv and olsr in one invocation: same seed, same movement.
+# One difference from the suite: every seed uses the start times the harness
+# draws at seed 1, because --flowsFile takes one file per cell. Positions and
+# movement still come from the seed. --seriesEvery=299.5 adds one `# series` line
+# per arm and seed, the per-flow deliveries; it only samples counters.
+#
+# Seeds: 21..40, fixed, no top-up after looking. Seeds 1..4 have been seen with a
+# return flow (the comment above, and a trial of this plan's cells and reading),
+# and 1..20 are the recorded run's.
+#
+# Reading, fixed now (tools/bench/return_flow_reading.py; its docstring is the
+# rule in full): FORWARD PDR, the delivered share of the 20 original flows alone,
+# termite on static-mesh, paired by seed, 95 % t intervals.
+#   gain = forward PDR(return) - forward PDR(oneway)
+#   loss = 100 - forward PDR(oneway)
+#   CONFIRMED      the interval of gain - loss/2 is above 0: the return flow
+#                  recovers more than half of the one-way loss
+#   PARTIAL        only the interval of gain is above 0
+#   NOT CONFIRMED  anything else
+# "gain above 0" alone would confirm the cause on any small gain; the claim is
+# that one-way traffic is the MAIN cause. The half was chosen after seeds 1..4,
+# where the return flow recovered about 97 % of the loss on static-mesh.
+# Reported, not gated: grid-rwp, the other arms, termite minus each arm.
+#
+# A return flow doubles the offered load. PDR is therefore never compared between
+# oneway and return as protocol quality; the gain only tests the cause. No
+# default moves on this run.
+#
+# source_sha is the commit that adds the two flow files (the cells check them out
+# from it). core/ and ns3/ there are v0.2.0's. Image and routing-bench: the org's
+# ns3-image.lock on 2026-12-24 (routing-bench c0b3238, through
+# benchmark-cell.yml). The trial and the recorded run used the image before it.
+#
+#   P=tools/bench/campaigns/return-flow-a8975d9.yaml
+#   C="python3 ../sim-tools/python/ns3_tool/campaign.py"
+#   $C plan $P
+#   $C dispatch $P --cap 4      # on the maintainer's word only
+#   $C collect $P --out .campaign/return-flow-a8975d9/cells
+#   python3 -I tools/bench/return_flow_reading.py --sim-tools ../sim-tools/python \
+#       --cells .campaign/return-flow-a8975d9/cells --generation return-flow-a8975d9
+generation: return-flow-a8975d9
+ref: main
+repo: swarm-routing/Termite
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+control: termite
+source_sha: a8975d9d661f507ce6ca317ce290941f6feabf03
+image: ghcr.io/swarm-routing/ns3-dev@sha256:7e67eef76fc4eb1ed8b328094661a66c833697d0a69fc2aca3e0e0ae38dafe10
+
+arms:
+  termite: ""
+
+cells:
+  static-mesh-oneway: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=300 --range=300 --propagation=range --mobility=rwp --transport=udp --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/one-way.flows --diag --seriesEvery=299.5 --firstRun=21 --runs=20 --protocols=termite,aodv,olsr"}}
+  static-mesh-return: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=300 --range=300 --propagation=range --mobility=rwp --transport=udp --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/return-flow.flows --diag --seriesEvery=299.5 --firstRun=21 --runs=20 --protocols=termite,aodv,olsr"}}
+  grid-rwp-oneway: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=30 --range=300 --propagation=range --mobility=rwp --transport=udp --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/one-way.flows --diag --seriesEvery=299.5 --firstRun=21 --runs=20 --protocols=termite,aodv,olsr"}}
+  grid-rwp-return: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=30 --range=300 --propagation=range --mobility=rwp --transport=udp --flowsFile=$GITHUB_WORKSPACE/tools/bench/fixtures/return-flow.flows --diag --seriesEvery=299.5 --firstRun=21 --runs=20 --protocols=termite,aodv,olsr"}}
+
+jobs:
+  - {arms: [termite], cells: "*"}
