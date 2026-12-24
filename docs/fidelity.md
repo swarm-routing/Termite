@@ -246,6 +246,44 @@ written "expected" is a hypothesis for #5, not a measurement.
 | scenario Table 4.1: 50 × 50 m, 10 m range, 1 Mbit/s | 1250 × 1250 m at 250 m (the same 5 × 5 ranges), 802.11 | the geometry is kept: about 12.4 neighbours per node ignoring the border, against [R05] p. 90's "slightly less than thirteen". Expected effect: small on density; speed is not scaled with it (previous row) |
 | scenario §4.4: Opnet; runs per point and spread not stated | ns-3.42 optimized, 10 seeds per speed | Expected effect: power. Termite's PDR SD is 7.2 pp at 1 m/s and 3.6 pp at 20 m/s, so a 5 pp fall does not separate from zero at 10 seeds (v2.5.0: −4.91 pp [−10.36, +0.54]) |
 
+## Delivery cost under one-way traffic
+
+The default rules lose about half of one-way traffic, even on a static
+network. In the recorded v0.2.0 run (swarm-routing/benchmarks#243, 20 seeds, 50
+nodes, 1500 × 300 m, 20 one-way UDP flows), Termite's mean PDR is 53.44 % on
+`static-mesh` against AODV's 94.64 %, and 44.26 % on `grid-rwp` against 83.96 %.
+46.4 % of the packets offered on `static-mesh` end for want of a route. The
+split of those 41,043 drops and its commands are on
+[#334](https://github.com/swarm-routing/Termite/issues/334#issuecomment-8039256922).
+
+| Rule that dropped the packet | `static-mesh` | `grid-rwp` |
+|---|---|---|
+| duplicate list: it came back to a node that had forwarded it | 39,640 | 32,171 |
+| rreq timeout | 1,403 | 891 |
+| dead end | 0 | 0 |
+| pending-packet buffer capacity | 0 | 0 |
+
+The cause is three rows of this sheet acting together, each as written:
+
+- **Pheromone on every packet (eq. 4.1)** deposits for a packet's source, so
+  only packets from a destination refresh the trail towards it. A one-way flow
+  brings none back after its RREP.
+- **Forwarding (eq. 4.3) at F = 2** then has little to follow. One deposit on a
+  new column makes a 2:1 ratio, weighted 4:1: with 15 neighbours the best one
+  gets 22 % of the draw.
+- **The duplicate list** ends such a walk at the first node it visits twice. It
+  is where the packets end, not why they are lost: with the list cut to one
+  entry, PDR rises by only about 1 to 2 pp.
+
+§4.4's traffic does not have this gap: every packet is acknowledged, which
+keeps the sink's pheromone alive (Parameters row "scenario ch. 4: traffic").
+With a return flow added to each pair, PDR on seeds 1 to 4 goes from 39–54 % to
+98–99 % on `static-mesh` and from 34–53 % to 79–87 % on `grid-rwp`. Those are
+diagnostic runs, not a pre-registered comparison.
+
+`Config::deadEndBounce` does not reduce this cost: these runs reach no dead
+end, so the option never acts.
+
 ## Anchor candidate
 
 | Trend | Scenario | Metric | Comparators | Source |
