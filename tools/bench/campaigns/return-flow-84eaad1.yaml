@@ -44,26 +44,26 @@
 # oneway and return as protocol quality; the gain only tests the cause. No
 # default moves on this run.
 #
-# source_sha is the commit that adds the two flow files (the cells check them out
-# from it). core/ and ns3/ there are v0.2.0's. Image and routing-bench: the org's
+# source_sha is the commit of main that adds the two flow files (the cells check
+# them out from it), #338. core/ and ns3/ there are v0.2.0's. Image and routing-bench: the org's
 # ns3-image.lock on 2026-12-24 (routing-bench c0b3238, through
 # benchmark-cell.yml). The trial and the recorded run used the image before it.
 #
-#   P=tools/bench/campaigns/return-flow-a8975d9.yaml
+#   P=tools/bench/campaigns/return-flow-84eaad1.yaml
 #   C="python3 ../sim-tools/python/ns3_tool/campaign.py"
 #   $C plan $P
 #   $C dispatch $P --cap 4      # on the maintainer's word only
-#   $C collect $P --out .campaign/return-flow-a8975d9/cells
+#   $C collect $P --out .campaign/return-flow-84eaad1/cells
 #   python3 -I tools/bench/return_flow_reading.py --sim-tools ../sim-tools/python \
-#       --cells .campaign/return-flow-a8975d9/cells --generation return-flow-a8975d9
-generation: return-flow-a8975d9
+#       --cells .campaign/return-flow-84eaad1/cells --generation return-flow-84eaad1
+generation: return-flow-84eaad1
 ref: main
 repo: swarm-routing/Termite
 workflow: benchmark-cell.yml
 program: routing-compare
 cap: 4
 control: termite
-source_sha: a8975d9d661f507ce6ca317ce290941f6feabf03
+source_sha: 84eaad1ba8eb621746502c2b13c2fe365ff3d503
 image: ghcr.io/swarm-routing/ns3-dev@sha256:7e67eef76fc4eb1ed8b328094661a66c833697d0a69fc2aca3e0e0ae38dafe10
 
 arms:
