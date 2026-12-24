@@ -230,7 +230,10 @@ def main():
         return self_test(bp, su)
     if not (a.cells and a.generation):
         ap.error("--cells and --generation are required")
-    first, last = (int(x) for x in a.seeds.split("-"))
+    m = re.fullmatch(r"(\d+)-(\d+)", a.seeds)
+    if not m or int(m.group(1)) >= int(m.group(2)):
+        ap.error("--seeds takes first-last, at least two seeds: an interval needs them")
+    first, last = int(m.group(1)), int(m.group(2))
     texts = {}
     for fam in FAMILIES:
         for form in ("oneway", "return"):
