@@ -277,8 +277,9 @@ The cause is three rows of this sheet acting together, each as written:
 
 §4.4's traffic does not have this gap: every packet is acknowledged, which
 keeps the sink's pheromone alive (Parameters row "scenario ch. 4: traffic").
-With a return flow added to each pair, PDR on seeds 1 to 4 goes from 39–54 % to
-98–99 % on `static-mesh` and from 34–53 % to 79–87 % on `grid-rwp`. Those are
+With a return flow added to each pair, the PDR of the original flows alone (the
+return flows left out) goes on seeds 1 to 4 from 39.4–53.8 % to 98.2–98.6 % on
+`static-mesh` and from 34.4–52.5 % to 77.2–87.1 % on `grid-rwp`. Those are
 diagnostic runs, not a pre-registered comparison.
 
 `Config::deadEndBounce` does not reduce this cost: these runs reach no dead
