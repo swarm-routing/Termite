@@ -17,6 +17,8 @@ Termite (Roth & Wicker, 2003/2005) as a standalone swarm routing protocol for MA
 
 **Release status:** from v0.2.0 on, releases clear the three gates of org golden rule 6 (fidelity sheet, per-PR delivery smoke, anchor), the anchor under #5's Amendment 1, and ship `core/`, the ns-3 module `termite` and `docs/`. v0.1.0 came before the gates (maintainer decision 2026-11-10), and no number from it counts as a benchmark result. Releases are cut by [`release.yml`](https://github.com/swarm-routing/Termite/blob/main/.github/workflows/release.yml) and listed under [Releases](https://github.com/swarm-routing/Termite/releases).
 
+**Known cost:** Termite needs traffic in both directions. Only packets from a destination refresh the trail towards it, so one-way flows lose about half their packets even when no node moves: 53.44 % delivered on `static-mesh` against AODV's 94.64 % (v0.2.0, 20 seeds, swarm-routing/benchmarks#243). The cause and the split of the losses are in [docs/fidelity.md](docs/fidelity.md#delivery-cost-under-one-way-traffic).
+
 <!-- org-sync:begin citing -->
 ## Releases & citing
 
