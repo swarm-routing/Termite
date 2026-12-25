@@ -10,7 +10,7 @@ namespace termite::core::test {
 
 namespace {
 
-constexpr std::array<NamedTest, 35> kTests{{
+constexpr std::array<NamedTest, 37> kTests{{
     {"header codec: roundtrip", TestPacketRoundtrip},
     {"header codec: the decoder fails closed", TestPacketDecoderFailsClosed},
     {"header codec: seeded fuzz", TestPacketFuzz},
@@ -28,6 +28,7 @@ constexpr std::array<NamedTest, 35> kTests{{
     {"route reply: routed back, releases the held data", TestRouteReplyReleases},
     {"held data: dropped at the rreq timeout, capped", TestHeldTimeoutAndCap},
     {"end to end: discovery on a chain and a diamond", TestDiscoveryEndToEnd},
+    {"timers: a stale timeout or hello tick is cancelled", TestStaleTimersCancelled},
     {"hello: while the table is empty, stops, restarts", TestHelloWhileEmpty},
     {"hello: every hearer replies once, replies are not answered", TestHelloReply},
     {"hello: an overheard reply before the first hello (TRM-002)", TestHelloOverheardReply},
@@ -38,6 +39,7 @@ constexpr std::array<NamedTest, 35> kTests{{
     {"TTL: decremented per hop, 0 drops in transit", TestTtl},
     {"TTL: the router says which drop was a TTL drop", TestTtlDropReported},
     {"decay: eq. 4.2 per period, floor, removals", TestPeriodicDecay},
+    {"decay: one pass equals the per-cell rule on random tables", TestDecayOnePass},
     {"deterministic math: det::exp and det::pow behind the switch", TestDeterministicMath},
     {"link loss: the row goes at once", TestLinkLost},
     {"bounded: duplicate list, table, deposit record", TestBoundedStructures},
