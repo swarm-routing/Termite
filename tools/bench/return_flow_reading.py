@@ -159,8 +159,14 @@ def read(texts, seeds, bp, su):
                     if (arm, s) not in good:
                         why = bad.get((arm, s), "no ##DROPID## line")
                         faults.append(f"{fam}-{form} {arm} seed {s}: {why}")
+    if notes:
+        notes.insert(0, "one-packet differences on grid-rwp, kept (the amendment):")
     if faults:
-        return [*faults, f"VERDICT INCOMPLETE: {len(faults)} (cell, arm, seed) missing or rejected"]
+        return [
+            *faults,
+            *notes,
+            f"VERDICT INCOMPLETE: {len(faults)} (cell, arm, seed) missing or rejected",
+        ]
     for fam in FAMILIES:
         one, ret = cells[fam, "oneway"], cells[fam, "return"]
         out.append(f"{fam}, n = {len(seeds)} seeds")
@@ -184,8 +190,7 @@ def read(texts, seeds, bp, su):
             for ref in ARMS[1:]:
                 d = interval([pdr("termite", s) - pdr(ref, s) for s in seeds], su)
                 out.append(f"  {form}, all flows: termite - {ref} {show(d)} (reported, not gated)")
-    if notes:
-        out += ["one-packet differences on grid-rwp, kept (the amendment):", *notes]
+    out += notes
     gate = forward_pdr(
         cells["static-mesh", "oneway"], cells["static-mesh", "return"], "termite", seeds
     )
@@ -257,6 +262,11 @@ def self_test(bp, su):
         got = read(texts, seeds, bp, su)
         assert got[-1].startswith("VERDICT CONFIRMED" if ok else "VERDICT INCOMPLETE"), (fam, got)
         assert any("  kept: " in x for x in got) == ok, (fam, change, hops, got)
+        if ok:  # an incomplete report still lists what was kept
+            del texts["static-mesh", "return"]
+            got = read(texts, seeds, bp, su)
+            assert got[-1].startswith("VERDICT INCOMPLETE"), got[-1]
+            assert any("  kept: " in x for x in got), got
     got = read(synthetic(range(1, 6), 50, 95), seeds, bp, su)
     assert got[-1].startswith("VERDICT INCOMPLETE") and "no ##DROPID## line" in got[0], got
     here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
