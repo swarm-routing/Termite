@@ -70,6 +70,19 @@ bool AfterUdp(Ptr<const Packet> p, uint8_t protocol) {
     return protocol == kUdpProtocol && p->GetSize() >= kUdpHeaderSize;
 }
 
+/// Removes the UDP header of `p` for AddHeader to put back with its length
+/// field changed by `change` bytes. ns-3 would write the packet's size there,
+/// which for a first fragment is not the datagram's.
+UdpHeader TakeUdp(Ptr<Packet> p, int change) {
+    std::array<uint8_t, kUdpHeaderSize> bytes{};
+    p->CopyData(bytes.data(), kUdpHeaderSize);
+    const int length = (bytes[4] << 8) | bytes[5];
+    UdpHeader udp;
+    p->RemoveHeader(udp);
+    udp.ForcePayloadSize(static_cast<uint16_t>(length + change));
+    return udp;
+}
+
 }  // namespace
 
 std::optional<core::PacketHeader> ReadPacketHeader(Ptr<const Packet> p, uint8_t protocol) {
@@ -96,9 +109,10 @@ std::optional<core::PacketHeader> ReadFrameHeader(Ptr<const Packet> frame) {
     if (n < kMinIpv4 || (buffer[0] >> 4) != 4) return std::nullopt;
     const uint32_t ipv4 = 4U * (buffer[0] & 0x0FU);  // IHL, in 32-bit words
     if (ipv4 < kMinIpv4 || n < ipv4) return std::nullopt;
-    // Only a first fragment carries the header: the offset is the low 13 bits.
-    if ((buffer[6] & 0x1FU) != 0 || buffer[7] != 0) return std::nullopt;
-    return ReadPacketHeader(std::span<const uint8_t>(buffer.data() + ipv4, n - ipv4), buffer[9]);
+    // As TransportOf: the fragment offset is the low 13 bits of bytes 6 and 7.
+    const bool first = (buffer[6] & 0x1FU) == 0 && buffer[7] == 0;
+    return ReadPacketHeader(std::span<const uint8_t>(buffer.data() + ipv4, n - ipv4),
+                            first ? buffer[9] : uint8_t{0});
 }
 
 Ptr<Packet> AddPacketHeader(Ptr<const Packet> payload, uint8_t protocol,
@@ -106,7 +120,7 @@ Ptr<Packet> AddPacketHeader(Ptr<const Packet> payload, uint8_t protocol,
     Ptr<Packet> q = payload->Copy();
     UdpHeader udp;
     const bool afterUdp = AfterUdp(q, protocol);
-    if (afterUdp) q->RemoveHeader(udp);
+    if (afterUdp) udp = TakeUdp(q, int{core::kPacketWireSize});
     q->AddHeader(TermiteHeader(h));
     if (afterUdp) q->AddHeader(udp);
     return q;
@@ -116,7 +130,7 @@ Ptr<Packet> StripPacketHeader(Ptr<const Packet> p, uint8_t protocol) {
     Ptr<Packet> q = p->Copy();
     UdpHeader udp;
     const bool afterUdp = AfterUdp(q, protocol);
-    if (afterUdp) q->RemoveHeader(udp);
+    if (afterUdp) udp = TakeUdp(q, -int{core::kPacketWireSize});
     q->RemoveAtStart(static_cast<uint32_t>(core::kPacketWireSize));
     if (afterUdp) q->AddHeader(udp);
     return q;

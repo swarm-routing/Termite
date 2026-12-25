@@ -33,6 +33,13 @@
 //    packet leaves with the header the core gives it for that hop, or is
 //    dropped through its error callback; at the rreq timeout
 //    (IRouterOutput::discard) the base drops them (DiscardDeferred).
+//  - a datagram this node originates that would exceed the MTU with the
+//    header on is cut into IPv4 fragments first, each a packet of its own to
+//    the core, with its own header (#98): after the UDP header in the first
+//    fragment, at the front of the IPv4 payload in the others. The destination
+//    takes each header off and IPv4 reassembles the datagram. A relay whose
+//    link has a smaller MTU than the source's drops the packet through its
+//    error callback (ERROR_MSGSIZE).
 //  - control packets (RREQ, RREP, #200; hello, seed, #201): the core's header
 //    alone, as the UDP payload of swarm-core's control sockets on
 //    kTermitePort. A hello is a one-hop broadcast (BroadcastControl); every
@@ -64,7 +71,9 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace termite::core {
@@ -155,6 +164,17 @@ private:
                const core::PacketHeader& in, Ptr<const Packet> payload, const Ipv4Header& header,
                int32_t iif, const UnicastForwardCallback& ucb, const LocalDeliverCallback& lcb,
                const ErrorCallback& ecb);
+    /// The smallest MTU of this node's interfaces that are up; with `next`, of
+    /// those on its subnet.
+    uint32_t SmallestMtu(std::optional<Ipv4Address> next = std::nullopt) const;
+    /// `payload` and `header` as they are when they fit the MTU with Termite's
+    /// header on, else cut into IPv4 fragments that do (#98).
+    std::vector<std::pair<Ptr<const Packet>, Ipv4Header>> Fragments(Ptr<const Packet> payload,
+                                                                    const Ipv4Header& header) const;
+    /// ForwardData, or a drop through `ecb` when the packet is above the MTU
+    /// towards `next` (#98).
+    void Forward(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address next,
+                 const UnicastForwardCallback& ucb, const ErrorCallback& ecb);
     /// Promiscuous receive handler: frames addressed to other nodes.
     void Overhear(Ptr<NetDevice> device, Ptr<const Packet> frame, uint16_t protocol,
                   const Address& from, const Address& to, NetDevice::PacketType type);
