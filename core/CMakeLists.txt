@@ -151,9 +151,16 @@ if(TERMITE_CORE_TESTS)
   target_link_libraries(termite_contract_tests PRIVATE termite_core)
   target_compile_options(termite_contract_tests PRIVATE ${TERMITE_WARNINGS})
 
+  # Trends of the algorithm on swarm-core's discrete-event testbench (its
+  # testbench/swarm-testbench.h, header-only; #121): one more executable.
+  add_executable(termite_trend_tests test/test-trends.cc)
+  target_link_libraries(termite_trend_tests PRIVATE termite_core)
+  target_compile_options(termite_trend_tests PRIVATE ${TERMITE_WARNINGS})
+
   enable_testing()
   add_test(NAME termite-core COMMAND termite_core_tests)
   add_test(NAME termite-contract COMMAND termite_contract_tests)
+  add_test(NAME termite-trends COMMAND termite_trend_tests)
 endif()
 
 if(TERMITE_CORE_INSTALL)
