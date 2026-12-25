@@ -10,11 +10,35 @@ org-wide policy is [swarm-routing/.github SECURITY.md](https://github.com/swarm-
 code guarantees. A protocol: its wire-format decoder (org invariant 3). A
 tool: the parsers of files it reads. If nothing parses untrusted input, say
 so in one line. -->
-Nothing in this repository parses untrusted input yet.
+The bytes a node receives from the network are untrusted. The packet decoder,
+`decodePacket` (`core/termite-packet.cc`), is the only code here that parses
+Termite's header, on every data and control packet a node receives and on
+every frame it overhears. The ns-3 adapter only locates the header's bytes
+(`ns3/model/termite-header.cc`) and hands them to it.
+
+What it guarantees: it reads through swarm-core's bounds-checked little-endian
+reader and fails closed. A wrong version byte, an unknown packet type, a short
+buffer or trailing bytes give no header, and the packet is not acted on. What
+an accepted header adds is bounded: the pheromone table, the duplicate,
+deposit and failure records and the held packets each have a configured cap
+(`core/termite-config.h`). Covered by the roundtrip, fail-closed and seeded
+fuzz tests in `core/test/test-packet-codec.cc`, the control-packet fuzz in
+`core/test/test-hello-seed.cc`, and the header and control fuzz cases of
+`ns3/test/termite-test-suite.cc`.
 
 ## Known, by-design limitations (out of scope)
 
-None recorded yet.
+- **Headers are not authenticated.** Any node in radio range can forge a
+  source, a previous hop, a destination or a message ID, and nothing here
+  detects it.
+- **A forged or replayed packet changes routing state.** Termite learns from
+  every packet, data included, received or overheard: each one the node has
+  not seen before deposits pheromone toward its claimed source, through its
+  claimed previous hop. The duplicate and deposit records stop a copy only
+  while they hold its message ID; they are not a replay defence.
+
+Both follow from the published protocol. Secure variants are planned work
+(swarm-routing/.github#272), not a property of any release.
 
 <!-- org-sync:begin reporting -->
 ## Reporting a vulnerability
