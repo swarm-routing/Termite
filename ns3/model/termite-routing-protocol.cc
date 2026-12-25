@@ -361,11 +361,17 @@ void RoutingProtocol::DoInitialize() {
     SwarmRoutingBase::DoInitialize();
 }
 
+void RoutingProtocol::SetIpv4(Ptr<Ipv4> ipv4) {
+    m_ip = ipv4;
+    SwarmRoutingBase::SetIpv4(ipv4);
+}
+
 void RoutingProtocol::DoDispose() {
     // The base cancels the core's pending timers first; then the router goes.
     SwarmRoutingBase::DoDispose();
     m_router.reset();
     m_output.reset();
+    m_ip = nullptr;
 }
 
 double RoutingProtocol::Pheromone(Ipv4Address destination, Ipv4Address neighbor) const {
@@ -492,7 +498,6 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
                                  const MulticastForwardCallback& mcb,
                                  const LocalDeliverCallback& lcb, const ErrorCallback& ecb) {
     const Ipv4Address dst = header.GetDestination();
-    Ptr<Ipv4> ipv4 = idev ? idev->GetNode()->GetObject<Ipv4>() : nullptr;
     bool control = false;
     if (header.GetProtocol() == kUdpProtocol) {
         UdpHeader udp;
@@ -504,15 +509,15 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
                   udp.GetDestinationPort() == kTermitePort;
     }
     // Control packets, broadcast and multicast are the base's.
-    if (!m_router || !ipv4 || control || dst.IsBroadcast() || dst.IsMulticast()) {
+    if (!m_router || !m_ip || !idev || control || dst.IsBroadcast() || dst.IsMulticast()) {
         return SwarmRoutingBase::RouteInput(p, header, idev, ucb, mcb, lcb, ecb);
     }
-    const int32_t iif = ipv4->GetInterfaceForDevice(idev);
+    const int32_t iif = m_ip->GetInterfaceForDevice(idev);
     // The forwarding callback for resends (#202): the base keeps its own only
     // from its RouteInput, which Termite's data never passes through.
     if (!ucb.IsNull()) m_dataUcb = ucb;
     if (DynamicCast<const LoopbackNetDevice>(idev)) {
-        if (ipv4->IsDestinationAddress(dst, iif)) {
+        if (m_ip->IsDestinationAddress(dst, iif)) {
             return SwarmRoutingBase::RouteInput(p, header, idev, ucb, mcb, lcb, ecb);
         }
         // This node's own data, sent here by RouteOutput. It leaves through
@@ -584,12 +589,7 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
                                const Address& /*to*/, NetDevice::PacketType type) {
     // Only frames addressed to another node: the rest arrive through RouteInput.
     if (type != NetDevice::PACKET_OTHERHOST || !m_router) return;
-    Ptr<Packet> q = frame->Copy();
-    Ipv4Header ip;
-    if (q->GetSize() < ip.GetSerializedSize()) return;
-    q->RemoveHeader(ip);
-    if (ip.GetFragmentOffset() != 0) return;  // only a first fragment carries the header
-    const auto h = ReadPacketHeader(q, ip.GetProtocol());
+    const auto h = ReadFrameHeader(frame);
     if (!h || h->nextHop == m_router->self()) return;
     m_router->onReceive(*h);  // deposits once; an overheard frame is never forwarded
 }

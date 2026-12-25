@@ -5,6 +5,9 @@
 // POD; deterministic roundtrip and seeded fuzz.
 #include "termite-core-tests.h"
 
+#include "swarm-wire.h"
+
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -39,6 +42,12 @@ void TestPacketRoundtrip(Checker& c) {
                                              0xA1,
                                              32};
     c.check(bytes == expected, "layout: version, type, then little-endian fields");
+    // The non-allocating path (#90): the same bytes from a fixed writer that
+    // the header fills exactly.
+    swarm::core::FixedWireWriter<kPacketWireSize> fixed;
+    writePacket(data, fixed);
+    c.check(fixed.ok() && std::ranges::equal(fixed.bytes(), expected),
+            "a fixed writer gives the same bytes");
     const auto back = decodePacket(bytes);
     c.check(back && *back == data, "data header round-trips");
 
