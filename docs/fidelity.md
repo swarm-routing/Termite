@@ -277,10 +277,31 @@ The cause is three rows of this sheet acting together, each as written:
 
 §4.4's traffic does not have this gap: every packet is acknowledged, which
 keeps the sink's pheromone alive (Parameters row "scenario ch. 4: traffic").
-With a return flow added to each pair, the PDR of the original flows alone (the
-return flows left out) goes on seeds 1 to 4 from 39.4–53.8 % to 98.2–98.6 % on
-`static-mesh` and from 34.4–52.5 % to 77.2–87.1 % on `grid-rwp`. Those are
-diagnostic runs, not a pre-registered comparison.
+A pre-registered run confirms that the missing return traffic is the main cause
+(`return-flow-84eaad1`, plan in
+[`tools/bench/campaigns/`](../tools/bench/campaigns/return-flow-84eaad1.yaml), 20
+paired seeds, 21 to 40). It adds to each of the 20 flows its reverse and reads
+the forward PDR: the delivered share of the original flows alone.
+
+| Forward PDR | one-way | with return flow | gain, paired 95 % CI |
+|---|---|---|---|
+| `static-mesh`, termite (the gate) | 54.09 % | 98.72 % | +44.63 pp [+40.98, +48.29] |
+| `static-mesh`, aodv | 94.25 % | 91.78 % | -2.47 pp [-3.62, -1.32] |
+| `static-mesh`, olsr | 99.84 % | 99.83 % | -0.01 pp [-0.33, +0.31] |
+| `grid-rwp`, termite | 41.06 % | 85.21 % | +44.15 pp [+42.79, +45.52] |
+| `grid-rwp`, aodv | 84.32 % | 83.27 % | -1.05 pp [-2.16, +0.07] |
+| `grid-rwp`, olsr | 74.34 % | 73.71 % | -0.63 pp [-0.96, -0.30] |
+
+The rule asked for a gain above half of what one-way traffic loses, on
+`static-mesh`; the margin over that half is +21.67 pp [+19.91, +23.43]. Only
+this row is a verdict; the others are reported. A return cell offers twice the
+load, so the two columns compare a cause, not protocol quality. The reading
+([`return_flow_reading.py`](../tools/bench/return_flow_reading.py)) was amended
+after the cells were collected and before any result was computed: it keeps 7
+one-packet count differences, all on `grid-rwp`. The amendment, its reason and
+its acceptance are on
+[#334](https://github.com/swarm-routing/Termite/issues/334#issuecomment-8069215524);
+the cells are in `results/cells/return-flow-84eaad1/`.
 
 `Config::deadEndBounce` does not reduce this cost: these runs reach no dead
 end, so the option never acts.
