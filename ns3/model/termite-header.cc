@@ -2,14 +2,22 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "termite-header.h"
 
+#include "ns3/swarm-wire-buffer.h"
 #include "ns3/udp-header.h"
 
-#include <algorithm>
+#include <array>
 #include <cstdint>
-#include <vector>
+#include <span>
 
 namespace ns3 {
 namespace termite {
+
+namespace {
+
+/// Bytes of a UDP header (RFC 768), for sizing a stack buffer.
+constexpr uint32_t kUdpHeaderSize = 8;
+
+}  // namespace
 
 NS_OBJECT_ENSURE_REGISTERED(TermiteHeader);
 
@@ -30,19 +38,17 @@ uint32_t TermiteHeader::GetSerializedSize() const {
 }
 
 void TermiteHeader::Serialize(Buffer::Iterator start) const {
-    std::vector<uint8_t> bytes;
-    core::encodePacket(m_header, bytes);
-    start.Write(bytes.data(), static_cast<uint32_t>(bytes.size()));
+    BufferWireWriter w(start);
+    core::writePacket(m_header, w);
 }
 
 uint32_t TermiteHeader::Deserialize(Buffer::Iterator start) {
-    const uint32_t n = std::min(start.GetRemainingSize(), GetSerializedSize());
-    std::vector<uint8_t> bytes(n);
-    if (n > 0) start.Read(bytes.data(), n);  // data() may be null when empty
+    std::array<uint8_t, core::kPacketWireSize> scratch{};
+    const auto bytes = ReadWireBytes(start, scratch, GetSerializedSize());
     const auto h = core::decodePacket(bytes);
     m_valid = h.has_value();
     m_header = h.value_or(core::PacketHeader{});
-    return n;
+    return static_cast<uint32_t>(bytes.size());
 }
 
 void TermiteHeader::Print(std::ostream& os) const {
@@ -61,19 +67,38 @@ namespace {
 /// True when the header sits after a UDP header in `p`: a UDP payload long
 /// enough to hold one.
 bool AfterUdp(Ptr<const Packet> p, uint8_t protocol) {
-    return protocol == kUdpProtocol && p->GetSize() >= UdpHeader().GetSerializedSize();
+    return protocol == kUdpProtocol && p->GetSize() >= kUdpHeaderSize;
 }
 
 }  // namespace
 
 std::optional<core::PacketHeader> ReadPacketHeader(Ptr<const Packet> p, uint8_t protocol) {
     if (!p) return std::nullopt;
-    const uint32_t at = protocol == kUdpProtocol ? UdpHeader().GetSerializedSize() : 0;
-    if (p->GetSize() < at + core::kPacketWireSize) return std::nullopt;
-    std::vector<uint8_t> bytes(at + core::kPacketWireSize);
-    p->CopyData(bytes.data(), static_cast<uint32_t>(bytes.size()));
-    bytes.erase(bytes.begin(), bytes.begin() + at);
-    return core::decodePacket(bytes);
+    std::array<uint8_t, kUdpHeaderSize + core::kPacketWireSize> buffer{};
+    const uint32_t n = p->CopyData(buffer.data(), static_cast<uint32_t>(buffer.size()));
+    return ReadPacketHeader(std::span<const uint8_t>(buffer.data(), n), protocol);
+}
+
+std::optional<core::PacketHeader> ReadPacketHeader(std::span<const uint8_t> payload,
+                                                   uint8_t protocol) {
+    const std::size_t at = protocol == kUdpProtocol ? kUdpHeaderSize : 0;
+    if (payload.size() < at + core::kPacketWireSize) return std::nullopt;
+    return core::decodePacket(payload.subspan(at, core::kPacketWireSize));
+}
+
+std::optional<core::PacketHeader> ReadFrameHeader(Ptr<const Packet> frame) {
+    // Enough for the longest IPv4 header, a UDP header and Termite's.
+    constexpr uint32_t kMinIpv4 = 20;
+    constexpr uint32_t kMaxIpv4 = 60;
+    if (!frame) return std::nullopt;
+    std::array<uint8_t, kMaxIpv4 + kUdpHeaderSize + core::kPacketWireSize> buffer{};
+    const uint32_t n = frame->CopyData(buffer.data(), static_cast<uint32_t>(buffer.size()));
+    if (n < kMinIpv4 || (buffer[0] >> 4) != 4) return std::nullopt;
+    const uint32_t ipv4 = 4U * (buffer[0] & 0x0FU);  // IHL, in 32-bit words
+    if (ipv4 < kMinIpv4 || n < ipv4) return std::nullopt;
+    // Only a first fragment carries the header: the offset is the low 13 bits.
+    if ((buffer[6] & 0x1FU) != 0 || buffer[7] != 0) return std::nullopt;
+    return ReadPacketHeader(std::span<const uint8_t>(buffer.data() + ipv4, n - ipv4), buffer[9]);
 }
 
 Ptr<Packet> AddPacketHeader(Ptr<const Packet> payload, uint8_t protocol,

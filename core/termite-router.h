@@ -25,6 +25,7 @@
 #include "swarm-pheromone-table.h"
 #include "swarm-ports.h"
 #include "swarm-route-decision.h"
+#include "swarm-selection.h"
 
 #include <compare>
 #include <cstddef>
@@ -232,6 +233,7 @@ private:
     struct Request {
         std::vector<std::pair<PacketHeader, NodeAddress>> held;
         std::uint64_t generation = 0;
+        swarm::core::TimerHandle timeout = swarm::core::kNoTimer;
     };
 
     /// Eq. 4.3 towards header.destination, never back on `arrival`. Data for
@@ -262,7 +264,8 @@ private:
     void startHello();
     /// One tick of run `run`; a tick of a stopped run does nothing.
     void helloTick(std::uint64_t run);
-    /// Ends the current run of hellos, if any: its pending tick is ignored.
+    /// Ends the current run of hellos, if any: its pending tick is cancelled,
+    /// or ignored where the scheduler cannot cancel.
     void stopHello();
     /// The unicast hello that answers `to`'s broadcast hello (#201).
     void replyHello(NodeAddress to);
@@ -309,6 +312,8 @@ private:
     bool started_ = false;        // start() ran
     bool helloRunning_ = false;   // a run of hellos is scheduled (#201)
     std::uint64_t helloRun_ = 0;  // the current run's number; ticks of others do nothing
+    swarm::core::TimerHandle helloTimer_ = swarm::core::kNoTimer;  // the run's pending tick
+    std::vector<swarm::core::WeightedHop> candidates_;  // forward()'s scratch, kept to not allocate
     /// Timer callbacks capture a weak_ptr to it; destroyed with the router,
     /// so a pending timer finds it expired and returns (declared last:
     /// released first).

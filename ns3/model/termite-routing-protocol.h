@@ -115,6 +115,7 @@ public:
     bool RouteInput(Ptr<const Packet> p, const Ipv4Header& header, Ptr<const NetDevice> idev,
                     const UnicastForwardCallback& ucb, const MulticastForwardCallback& mcb,
                     const LocalDeliverCallback& lcb, const ErrorCallback& ecb) override;
+    void SetIpv4(Ptr<Ipv4> ipv4) override;
 
 protected:
     void DoInitialize() override;
@@ -186,6 +187,8 @@ private:
     /// The forwarding callback of the last data packet RouteInput handled,
     /// for resends after a MAC failure (#202).
     UnicastForwardCallback m_dataUcb;
+    /// The node's IPv4, kept so RouteInput does not look it up per packet (#42).
+    Ptr<Ipv4> m_ip;
 };
 
 }  // namespace termite

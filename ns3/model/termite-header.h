@@ -31,6 +31,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 
 namespace ns3 {
 namespace termite {
@@ -68,6 +69,17 @@ inline constexpr uint8_t kUdpProtocol = 17;
 /// are not one valid header (core::decodePacket's rules; a shorter payload is
 /// refused). The bytes after it are not read.
 std::optional<core::PacketHeader> ReadPacketHeader(Ptr<const Packet> p, uint8_t protocol);
+
+/// The same over the payload's first bytes (what follows the header may be
+/// missing).
+std::optional<core::PacketHeader> ReadPacketHeader(std::span<const uint8_t> payload,
+                                                   uint8_t protocol);
+
+/// The header of a whole IPv4 frame, its IPv4 header first: what the
+/// promiscuous handler reads on every frame it hears, so without a packet
+/// copy or an allocation (#42). nullopt too for bytes that are not an IPv4
+/// header and for a fragment that is not the first.
+std::optional<core::PacketHeader> ReadFrameHeader(Ptr<const Packet> frame);
 
 /// A copy of `payload` (an IPv4 payload of `protocol`: transport header and
 /// data) carrying `h` where ReadPacketHeader looks for it; its tags come along.

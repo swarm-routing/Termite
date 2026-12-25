@@ -173,6 +173,63 @@ private:
         NS_TEST_EXPECT_MSG_EQ(
             ns3::termite::ReadPacketHeader(FromBytes(std::vector<uint8_t>(7, 1)), kUdp).has_value(),
             false, "shorter than a UDP header");
+
+        // ns-3's Serialize writes the core codec's bytes (#90).
+        for (const PacketHeader& h : headers) {
+            std::vector<uint8_t> core;
+            ::termite::core::encodePacket(h, core);
+            Ptr<Packet> p = Create<Packet>();
+            p->AddHeader(ns3::termite::TermiteHeader(h));
+            NS_TEST_EXPECT_MSG_EQ((Bytes(p) == core), true, "the bytes of encodePacket");
+        }
+        CheckFrames(on, headers[0]);
+    }
+
+    /// The promiscuous handler's reader on whole IPv4 frames (#42): `datagram`
+    /// carries `h` after its UDP header.
+    void CheckFrames(Ptr<const Packet> datagram, const PacketHeader& h) {
+        const auto frame = [&](uint16_t fragmentOffset) {
+            Ipv4Header ip;
+            ip.SetSource(Ipv4Address("10.1.1.1"));
+            ip.SetDestination(Ipv4Address("10.1.1.4"));
+            ip.SetProtocol(kUdp);
+            ip.SetPayloadSize(static_cast<uint16_t>(datagram->GetSize()));
+            ip.SetFragmentOffset(fragmentOffset);
+            Ptr<Packet> p = datagram->Copy();
+            p->AddHeader(ip);
+            return p;
+        };
+        const auto read = [](const std::vector<uint8_t>& b) {
+            return ns3::termite::ReadFrameHeader(FromBytes(b));
+        };
+        const auto whole = ns3::termite::ReadFrameHeader(frame(0));
+        NS_TEST_ASSERT_MSG_EQ(whole.has_value(), true, "reads from a whole frame");
+        NS_TEST_EXPECT_MSG_EQ((*whole == h), true, "same header back");
+        for (uint16_t offset : {8, 256 * 8, 1480}) {
+            NS_TEST_EXPECT_MSG_EQ(ns3::termite::ReadFrameHeader(frame(offset)).has_value(), false,
+                                  "a later fragment has no header");
+        }
+        std::vector<uint8_t> bytes = Bytes(frame(0));
+        // The longest IPv4 header (IHL 15): 40 bytes of options in front of UDP.
+        std::vector<uint8_t> options = bytes;
+        options[0] = 0x4F;
+        options.insert(options.begin() + 20, 40, 1);
+        const auto behind = read(options);
+        NS_TEST_ASSERT_MSG_EQ(behind.has_value(), true, "reads behind IPv4 options");
+        NS_TEST_EXPECT_MSG_EQ((*behind == h), true, "same header back");
+        for (uint8_t versionIhl : {0x65, 0x44, 0x40}) {
+            std::vector<uint8_t> bad = bytes;
+            bad[0] = versionIhl;
+            NS_TEST_EXPECT_MSG_EQ(read(bad).has_value(), false,
+                                  "another IP version or an impossible IHL is refused");
+        }
+        const std::size_t end = 20 + 8 + ::termite::core::kPacketWireSize;
+        for (std::size_t n = 0; n < end; ++n) {
+            const std::vector<uint8_t> cut(bytes.begin(), bytes.begin() + static_cast<long>(n));
+            NS_TEST_EXPECT_MSG_EQ(read(cut).has_value(), false, "a truncated frame is refused");
+        }
+        bytes.resize(end);
+        NS_TEST_EXPECT_MSG_EQ(read(bytes).has_value(), true, "nothing after the header is read");
     }
 };
 

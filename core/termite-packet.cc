@@ -10,14 +10,8 @@ namespace termite::core {
 
 void encodePacket(const PacketHeader& header, std::vector<std::uint8_t>& out) {
     swarm::core::WireWriter w(out);
-    w.version(kPacketWireVersion);
-    w.u8(static_cast<std::uint8_t>(header.type));
-    w.i32(header.source);
-    w.i32(header.destination);
-    w.i32(header.previousHop);
-    w.i32(header.nextHop);
-    w.u32(header.messageId);
-    w.u8(header.ttl);
+    w.reserve(kPacketWireSize);
+    writePacket(header, w);
 }
 
 std::optional<PacketHeader> decodePacket(std::span<const std::uint8_t> bytes) {
