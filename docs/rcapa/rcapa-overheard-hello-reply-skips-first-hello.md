@@ -7,11 +7,11 @@
 | ID | TRM-002 |
 | RCAPA ticket | [swarm-routing/Termite#260](https://github.com/swarm-routing/Termite/issues/260): `[rcapa] TRM-002 core: a node that overhears a hello reply before its own hello skips it, so its neighbours never learn it` |
 | Status | investigated: **no defect against the fidelity sheet**; the behaviour is [R05] §4.2.6 as the sheet's row "ch. 4: hello" reads it. The maintainer kept the rule as written, no deviation (2026-12-02, [decision](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7346869521)) |
-| Releases | none affected: the rule came with `14da45e` (swarm-routing/Termite#250), and `git tag --contains 14da45e` prints nothing (the one tag, `v0.1.0`, is `a114db4`, 2026-11-11). The `termite-core` vcpkg port is not published |
+| Releases | none affected: the rule came with `14da45e` (swarm-routing/Termite#250), and the first release to contain it (`git tag --contains 14da45e`) is v0.2.0, which ships it as kept, with this record and the pinning test |
 | Found | 2026-11-29, in swarm-routing/Termite#260, by the site worker running Termite's `core/` at `main` `eb5d620` in the browser simulator |
 | Last checked | 2026-12-02: the core test below (50 seeds of the core's `Network` harness) and the sweep program, on the branch of swarm-routing/Termite#269 (from `main` `eff3c37`) on swarm-core v2.2.1 |
 | Impact | on a quiet static network, some links are known one way only until seeds (one per node per 30 s period) or traffic cross them; route requests die one hop out meanwhile. The site's six-node line, one flow, 60 s: 12 of 117 delivered. No published number: no Termite release, no anchor yet |
-| Fixed in | no code change: the preventive test pins the as-written rule and its bound |
+| Fixed in | no code change: the preventive test pins the as-written rule and its bound. Release that carries the record and the test: [v0.2.0](https://github.com/swarm-routing/Termite/releases/tag/v0.2.0) ([doi:10.5281/zenodo.25576958](https://doi.org/10.5281/zenodo.25576958)) |
 
 A hello reply is a unicast, and every node in range hears it (promiscuous
 reception). Like every packet it deposits for its sender, so a node that
@@ -158,6 +158,7 @@ classDiagram
 | 2026-12-02 | Hypothesis, source, reproduction and verdict logged on the ticket ([hypothesis](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7341957583), [source](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7341959924), [reproduce](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7341965751), [verdict](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7341967616)) |
 | 2026-12-02 | This document and the preventive core test (swarm-routing/Termite#269, `c8fe73a`) |
 | 2026-12-02 | The maintainer keeps [R05] §4.2.6 as written, no deviation ([decision](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7346869521), [logged](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7346911219)) |
+| 2026-12-23 | v0.2.0 released with the record and the test |
 
 ## Links
 

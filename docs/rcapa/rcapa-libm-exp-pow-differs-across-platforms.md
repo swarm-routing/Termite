@@ -6,12 +6,12 @@
 |---|---|
 | ID | TRM-001 |
 | RCAPA ticket | [swarm-routing/Termite#259](https://github.com/swarm-routing/Termite/issues/259): `[rcapa] TRM-001 core: libm exp/pow make native and WebAssembly differ by 1 ULP` |
-| Status | fixed on `main` (swarm-routing/Termite#262, swarm-routing/Termite#264); stays open until a release carries the fix |
-| Releases | none published: Termite has no release tag and the `termite-core` vcpkg port is not published (`git tag` is empty at `bfda73e`). Introduced by `core/termite-router.cc` as first committed in `f26e903`; last commit without the fix: `eb5d620` |
+| Status | fixed (swarm-routing/Termite#262, swarm-routing/Termite#264) and released in v0.2.0; open until the consumer that found it runs green on that release |
+| Releases | none affected: `git tag --contains f26e903` names no release before v0.2.0, which carries the fix (`git tag --contains bfda73e`). Introduced by `core/termite-router.cc` as first committed in `f26e903`; last commit without the fix: `eb5d620` |
 | Found | 2026-11-29, in swarm-routing/Termite#259, by the site's audit of Termite `main` `eb5d620` (swarm-routing/swarm-routing.github.io#400) |
 | Last checked | 2026-11-29: the tests below built and run on swarm-core v2.2.0 (glibc), mutated both ways |
 | Impact | a consumer that builds `core/` natively and for WebAssembly (the site) gets pheromone decay factors and forwarding weights 1 ULP apart; its decision trace matches, its frame-byte comparison would not. No published version, no published number |
-| Fixed in | swarm-routing/Termite#262 (switch, default off), swarm-routing/Termite#264 (default on); the preventive test is in the PR that adds this document. Release: open, cut only on the maintainer's request |
+| Fixed in | swarm-routing/Termite#262 (switch, default off), swarm-routing/Termite#264 (default on); the preventive test is in the PR that adds this document. Release: [v0.2.0](https://github.com/swarm-routing/Termite/releases/tag/v0.2.0) ([doi:10.5281/zenodo.25576958](https://doi.org/10.5281/zenodo.25576958)) |
 
 `core/termite-router.cc` called the C library's `std::exp` and `std::pow`
 directly. glibc and Emscripten's musl round them differently, so the same
@@ -119,7 +119,7 @@ classDiagram
 | `Config::deterministicMath` and the ns-3 attribute `DeterministicMath`, default off; `det::exp` and `det::pow` at the two calls | swarm-routing/Termite#262 | done |
 | A/B before the default moved: 20 paired seeds, two families, all deltas +0.00 with zero-width CIs; the flag reached the attribute (`##ARGS##`, a misspelt probe is rejected) | swarm-routing/Termite#263, [comment](https://github.com/swarm-routing/Termite/issues/259#issuecomment-7260067702), [switch check](https://github.com/swarm-routing/Termite/issues/259#issuecomment-7260752958) | done |
 | Default on (`Config` and the attribute), fidelity row updated | swarm-routing/Termite#264 | done |
-| A release carries the fix, and the consumer that found it (the site) runs green on it | none yet: releases are cut only on the maintainer's request | open |
+| A release carries the fix, and the consumer that found it (the site) runs green on it | [v0.2.0](https://github.com/swarm-routing/Termite/releases/tag/v0.2.0) ([doi:10.5281/zenodo.25576958](https://doi.org/10.5281/zenodo.25576958)); the site's run on it is not recorded yet | released; consumer run open |
 
 ## Preventive actions
 
@@ -137,6 +137,7 @@ classDiagram
 | 2026-11-29 | A/B plan (swarm-routing/Termite#263, `fdc7ef4`) run: bit-identical; switch applied, checked from `##ARGS##` and a misspelt-attribute probe; `det::exp(-0.105) == std::exp(-0.105)` on glibc |
 | 2026-11-29 | Default on (swarm-routing/Termite#264, `bfda73e`) |
 | 2026-11-29 | This document and the preventive core test; release still open |
+| 2026-12-23 | v0.2.0 released with the fix |
 
 ## Links
 
