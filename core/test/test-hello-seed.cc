@@ -116,6 +116,57 @@ void TestHelloReply(Checker& c) {
     c.check(h.router.knows(6) && h.router.knows(7), "replies deposit, addressed or overheard");
 }
 
+void TestReset(Checker& c) {
+    // A node that has learned routes, forwarded data and holds a packet for an
+    // unknown destination, its request still pending.
+    Config cfg;
+    cfg.heldCapacity = 2;
+    Harness h(0, cfg);
+    struct Discards : Sink {
+        int discards = 0;
+        void discard(NodeAddress, std::size_t) override { ++discards; }
+    } sink;
+    h.router.setOutput(&sink);
+    h.router.start();
+    h.router.onReceive(hello(1, 0, 3));
+    h.router.onReceive(hello(2, kInvalidAddress, 4));  // its reply is pending
+    const PacketHeader transit = dataFrame(2, 1, 2, 0, 9);
+    c.check(h.router.onReceive(transit).action == RouteAction::Unicast, "forwards in transit");
+    c.check(h.router.originate(9).action == RouteAction::Queue, "holds for an unknown node");
+    const std::uint32_t lastId = sink.control.back().message->messageId;
+
+    h.router.reset();
+    c.check(h.router.table().empty() && h.router.neighbors().empty(), "no route, no neighbour");
+    c.check(!h.router.requesting(9) && h.router.held() == 0, "no request, nothing held");
+    c.check(h.router.forwarded().size() == 0, "no forwarded ID");
+    const std::size_t sent = sink.control.size();
+    h.events.runUntil(100.0);
+    c.check(sink.control.size() == sent && sink.discards == 0,
+            "no timer from before acts: no hello, reply, seed or timeout");
+    c.check(h.events.pending() == 0, "and none runs on");
+
+    // It starts as a fresh node does: a hello within its phase, one a period.
+    h.router.start();
+    h.events.runUntil(100.1);
+    c.check(sink.count(PacketType::Hello, RouteAction::Broadcast) == 1, "the first hello");
+    c.check(sink.control.back().message->messageId > lastId,
+            "with a new message ID: neighbours still hold the old ones as duplicates");
+    h.events.runUntil(103.1);
+    c.check(sink.count(PacketType::Hello, RouteAction::Broadcast) == 4, "one chain of hellos");
+    h.router.onReceive(hello(1, 0, 5));
+    h.router.onReceive(hello(2, 0, 5));
+    c.check(h.router.onReceive(transit).action == RouteAction::Unicast,
+            "a packet it forwarded before is no duplicate now");
+
+    // Held packets do not add up over restarts.
+    for (int i = 0; i < 5; ++i) {
+        h.router.reset();
+        h.router.start();
+        c.check(h.router.originate(9).action == RouteAction::Queue && h.router.requesting(9),
+                "each restart holds and requests afresh");
+    }
+}
+
 void TestHelloOverheardReply(Checker& c) {
     // TRM-002 (swarm-routing/Termite#260): a node that overhears a hello
     // reply before its own first hello has a table that is not empty, so it

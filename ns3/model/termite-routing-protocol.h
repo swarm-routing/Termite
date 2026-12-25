@@ -49,6 +49,11 @@
 //    resent with the core's header (ForwardData, on the forwarding callback
 //    of the data path), or it is lost.
 //  - decay, hellos and seeds: core::Router::start(), on the Timers() port.
+//  - node lifecycle (SwarmRoutingBase's Shutdown, Crash and Start, #92): going
+//    down clears the core (core::Router::reset) and sends nothing, since ch. 4
+//    has no packet for leaving; while down the node neither routes nor
+//    overhears; Start runs core::Router::start() again, on the empty table a
+//    fresh node has, its phases drawn from the seeded stream.
 #ifndef TERMITE_ROUTING_PROTOCOL_H
 #define TERMITE_ROUTING_PROTOCOL_H
 
@@ -129,6 +134,9 @@ protected:
     void OnLinkFailure(Ipv4Address neighbor) override;
     void OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address failedNext,
                            Ipv4Address prev) override;
+    void DoNodeShutdown() override;
+    void DoNodeCrash() override;
+    void DoNodeStart() override;
 
 private:
     class Output;  // the core's route-discovery sends (core::IRouterOutput)

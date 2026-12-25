@@ -66,6 +66,26 @@ void Router::start() {
     if (config_.seedPeriod > 0.0) scheduleSeed(rng_.uniform() * config_.seedPeriod);
 }
 
+void Router::reset() {
+    // Every pending callback holds the old token, so none acts, whether or
+    // not the scheduler can cancel; the cancellable ones leave its queue too.
+    alive_ = std::make_shared<char>(0);
+    stopHello();
+    for (const auto& [destination, request] : pending_)
+        timers_.cancel(request.timeout);
+    pending_.clear();
+    heldCount_ = 0;
+    for (NodeAddress d : table_.destinations())
+        eraseColumn(d);
+    neighbors_.clear();
+    forwarded_.clear();
+    deposited_.clear();
+    failedHops_.clear();
+    droppedOnTtl_ = false;
+    started_ = false;
+    reportState();
+}
+
 void Router::startHello() {
     // Fidelity "ch. 4: hello": hellos while the table is empty; "first hello
     // phase" (repo choice, #201): the first of a run after U[0, helloPhase).

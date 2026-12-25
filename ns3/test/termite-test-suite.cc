@@ -387,6 +387,11 @@ public:
         Ptr<MobilityModel> m = m_nodes.Get(i)->GetObject<MobilityModel>();
         Simulator::Schedule(Seconds(at), [m, where] { m->SetPosition(where); });
     }
+    /// At `at`, node `i` shuts down, crashes or starts (its protocol, IPv4
+    /// interfaces and radio; #92).
+    void Lifecycle(double at, uint32_t i, SwarmLifecycleOp op) {
+        SwarmLifecycleHelper().Schedule(Seconds(at), m_nodes.Get(i), op);
+    }
     /// True when node `i` holds pheromone for `destination` through any node.
     bool Knows(uint32_t i, uint32_t destination) const {
         for (uint32_t k = 0; k < m_nodes.GetN(); ++k) {
@@ -1419,6 +1424,82 @@ std::unique_ptr<Net> Diamond(uint32_t seed, bool observe = false,
     return n;
 }
 
+/// A relay goes down and starts again (#92): on the chain 0 - 1 - 2 with data
+/// both ways, node 1 goes down at 10 s and is back at 15 s.
+class NodeRestartTestCase : public TestCase {
+public:
+    explicit NodeRestartTestCase(SwarmLifecycleOp down)
+        : TestCase(std::string("lifecycle: a relay restarts after a ") +
+                   (down == SwarmLifecycleOp::Crash ? "crash" : "shutdown")),
+          m_down(down) {}
+
+private:
+    struct Result {
+        std::vector<std::string> trace;
+        uint32_t before = 0;  ///< data delivered by 10 s
+        uint32_t down = 0;    ///< by 15 s
+        uint32_t end = 0;     ///< by 40 s
+        bool knewBefore = false;
+        bool knewDown = false;
+        bool knewAtStart = false;
+    };
+
+    Result RunOnce(uint32_t seed, bool restart) const {
+        Net net({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, seed);
+        net.Send(2.0, 0.25, 144, 0, net.Addr(2));
+        net.Send(2.1, 0.25, 144, 2, net.Addr(0));
+        Result r;
+        const auto delivered = [&net] { return net.received[0] + net.received[2]; };
+        const auto knows = [&net] { return net.Knows(1, 0) || net.Knows(1, 2); };
+        Simulator::Schedule(Seconds(9.999), [&] {
+            r.before = delivered();
+            r.knewBefore = knows();
+        });
+        if (restart) {
+            net.Lifecycle(10.0, 1, m_down);
+            net.Lifecycle(15.0, 1, SwarmLifecycleOp::Start);
+        }
+        Simulator::Schedule(Seconds(14.999), [&] {
+            r.down = delivered();
+            r.knewDown = knows();
+        });
+        // The same instant as the start, scheduled after it: before any frame.
+        Simulator::Schedule(Seconds(15.0), [&] { r.knewAtStart = knows(); });
+        net.Run(40.0);
+        r.end = delivered();
+        r.trace = net.trace;
+        return r;
+    }
+
+    void DoRun() override {
+        const Result a = RunOnce(1, true);
+        NS_TEST_EXPECT_MSG_EQ(a.knewBefore, true, "the relay had routes");
+        NS_TEST_EXPECT_MSG_GT(a.before, 40u, "delivery before (64 sent)");
+        NS_TEST_EXPECT_MSG_EQ(a.knewDown, false, "a node that is down knows nothing");
+        NS_TEST_EXPECT_MSG_LT_OR_EQ(a.down - a.before, 1u,
+                                    "no delivery through a relay that is down (one may be in "
+                                    "flight)");
+        NS_TEST_EXPECT_MSG_EQ(a.knewAtStart, false, "no route survives the restart");
+        // 184 are sent after the restart; the ends find the relay again by
+        // hellos, or at the latest by seeds (one per 30 s).
+        NS_TEST_EXPECT_MSG_GT(a.end - a.down, 60u, "delivery recovers");
+        for (const auto& line : a.trace) {
+            std::istringstream in(line);
+            int64_t ns = 0;
+            std::string node;
+            in >> ns >> node;
+            const bool decidedDown = node == "n1" && ns > 10'000'000'000 && ns < 15'000'000'000;
+            NS_TEST_EXPECT_MSG_EQ(decidedDown, false, "no decision while down: " << line);
+        }
+        NS_TEST_EXPECT_MSG_EQ((RunOnce(1, true).trace == a.trace), true,
+                              "same seed, same failure schedule: identical");
+        NS_TEST_EXPECT_MSG_EQ((RunOnce(1, false).trace != a.trace), true,
+                              "without the failure: another run");
+    }
+
+    SwarmLifecycleOp m_down;
+};
+
 class DeterminismTestCase : public TestCase {
 public:
     DeterminismTestCase()
@@ -1715,6 +1796,8 @@ public:
         AddTestCase(new ControlLookalikeTestCase, TestCase::Duration::QUICK);
         AddTestCase(new OverhearTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ObserverTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new NodeRestartTestCase(SwarmLifecycleOp::Crash), TestCase::Duration::QUICK);
+        AddTestCase(new NodeRestartTestCase(SwarmLifecycleOp::Shutdown), TestCase::Duration::QUICK);
         AddTestCase(new DeterminismTestCase, TestCase::Duration::QUICK);
         AddTestCase(new AttributeDefaultsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new AttributeInvalidTestCase, TestCase::Duration::QUICK);

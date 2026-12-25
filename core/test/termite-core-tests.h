@@ -42,6 +42,7 @@ void TestStaleTimersCancelled(Checker& c);
 void TestDiscoveryEndToEnd(Checker& c);
 void TestHelloWhileEmpty(Checker& c);
 void TestHelloReply(Checker& c);
+void TestReset(Checker& c);
 void TestHelloOverheardReply(Checker& c);
 void TestSeedWalk(Checker& c);
 void TestHelloSeedGrid(Checker& c);

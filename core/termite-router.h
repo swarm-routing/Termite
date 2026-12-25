@@ -73,6 +73,10 @@ public:
     explicit DepositRecord(std::size_t capacity) : capacity_(capacity < 1 ? 1 : capacity) {}
     /// True when `key` was new (and is now recorded).
     bool record(const PacketKey& key);
+    void clear() {
+        seen_.clear();
+        order_.clear();
+    }
     std::size_t size() const { return seen_.size(); }
     std::size_t capacity() const { return capacity_; }
 
@@ -92,6 +96,10 @@ public:
     explicit FailedHops(std::size_t capacity) : capacity_(capacity < 1 ? 1 : capacity) {}
     /// Records that `key` failed at `neighbor`; returns every neighbour it failed at.
     const std::set<NodeAddress>& add(const PacketKey& key, NodeAddress neighbor);
+    void clear() {
+        failed_.clear();
+        order_.clear();
+    }
     std::size_t size() const { return failed_.size(); }
 
 private:
@@ -109,6 +117,10 @@ public:
     /// Records that `key` went to `nextHop`; a key already held keeps its age
     /// and takes the new next hop (a bounced packet sent on again).
     void record(const Key& key, NodeAddress nextHop);
+    void clear() {
+        nextHop_.clear();
+        order_.clear();
+    }
     /// The neighbour `key` was last sent to, or kInvalidAddress if not held.
     NodeAddress nextHopOf(const Key& key) const;
     bool contains(const Key& key) const { return nextHop_.count(key) != 0; }
@@ -171,6 +183,15 @@ public:
     /// an output port set (setOutput before start), also the hellos of an
     /// empty table and the seed timer (#201).
     void start();
+
+    /// The node went down (#92): forgets everything it learned (the table,
+    /// the neighbours, the duplicate, deposit and failure records, the
+    /// pending route requests with the headers they hold) and stops every
+    /// timer. Sends nothing and does not call the output port: the adapter
+    /// drops the held packets itself. The configuration, the ports and the
+    /// message-ID counter stay (fidelity "ch. 4: message IDs across a
+    /// restart"). start() begins again, with fresh phases.
+    void reset();
 
     /// The local transport sends a data packet to `destination`. Unicast with
     /// the header to send; Queue (header set) when the destination is unknown:
@@ -314,9 +335,9 @@ private:
     std::uint64_t helloRun_ = 0;  // the current run's number; ticks of others do nothing
     swarm::core::TimerHandle helloTimer_ = swarm::core::kNoTimer;  // the run's pending tick
     std::vector<swarm::core::WeightedHop> candidates_;  // forward()'s scratch, kept to not allocate
-    /// Timer callbacks capture a weak_ptr to it; destroyed with the router,
-    /// so a pending timer finds it expired and returns (declared last:
-    /// released first).
+    /// Timer callbacks capture a weak_ptr to it; destroyed with the router and
+    /// replaced by reset(), so a timer pending from before finds it expired and
+    /// returns (declared last: released first).
     std::shared_ptr<char> alive_ = std::make_shared<char>(0);
 };
 

@@ -463,6 +463,19 @@ void RoutingProtocol::Release(core::NodeAddress destination,
     }
 }
 
+void RoutingProtocol::DoNodeShutdown() {
+    // Fidelity "ch. 4: a node leaves or restarts": no leaving control.
+    if (m_router) m_router->reset();
+}
+
+void RoutingProtocol::DoNodeCrash() {
+    if (m_router) m_router->reset();
+}
+
+void RoutingProtocol::DoNodeStart() {
+    if (m_router) m_router->start();
+}
+
 void RoutingProtocol::OnLinkFailure(Ipv4Address neighbor) {
     if (m_router) m_router->onLinkLost(ToNodeAddress(neighbor));
 }
@@ -508,8 +521,10 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         control = p->PeekHeader(udp) && udp.GetSourcePort() == kTermitePort &&
                   udp.GetDestinationPort() == kTermitePort;
     }
-    // Control packets, broadcast and multicast are the base's.
-    if (!m_router || !m_ip || !idev || control || dst.IsBroadcast() || dst.IsMulticast()) {
+    // Control packets, broadcast and multicast are the base's; so is a node
+    // that is down, for which it refuses every packet (#92).
+    if (IsDown() || !m_router || !m_ip || !idev || control || dst.IsBroadcast() ||
+        dst.IsMulticast()) {
         return SwarmRoutingBase::RouteInput(p, header, idev, ucb, mcb, lcb, ecb);
     }
     const int32_t iif = m_ip->GetInterfaceForDevice(idev);
@@ -588,7 +603,7 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
                                uint16_t /*protocol*/, const Address& /*from*/,
                                const Address& /*to*/, NetDevice::PacketType type) {
     // Only frames addressed to another node: the rest arrive through RouteInput.
-    if (type != NetDevice::PACKET_OTHERHOST || !m_router) return;
+    if (type != NetDevice::PACKET_OTHERHOST || !m_router || IsDown()) return;
     const auto h = ReadFrameHeader(frame);
     if (!h || h->nextHop == m_router->self()) return;
     m_router->onReceive(*h);  // deposits once; an overheard frame is never forwarded
