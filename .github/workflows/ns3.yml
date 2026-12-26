@@ -48,7 +48,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: swarm-routing/.github/.github/workflows/reusable-ns3-ci.yml@644124bbcccb9dace75ca1d1188a1a603ce00495 # main@2026-12-26
+    uses: swarm-routing/.github/.github/workflows/reusable-ns3-ci.yml@82837f289c22324a05ad818dc51d396b59f4de7d # main@2026-12-26
     with:
       modules: termite=ns3
       # released versions (swarm-routing/ns3-swarm-core#134); the moving refs in the
@@ -82,4 +82,4 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: swarm-routing/.github/.github/workflows/reusable-codecov.yml@644124bbcccb9dace75ca1d1188a1a603ce00495 # main@2026-12-26
+    uses: swarm-routing/.github/.github/workflows/reusable-codecov.yml@82837f289c22324a05ad818dc51d396b59f4de7d # main@2026-12-26
