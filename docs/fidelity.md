@@ -301,7 +301,10 @@ after the cells were collected and before any result was computed: it keeps 7
 one-packet count differences, all on `grid-rwp`. The amendment, its reason and
 its acceptance are on
 [#334](https://github.com/swarm-routing/Termite/issues/334#issuecomment-8069215524);
-the cells are in `results/cells/return-flow-84eaad1/`.
+the cells are in `results/cells/return-flow-84eaad1/`. In the two
+`grid-rwp` cells the raw `# drops termite` lines count loss events, not packets
+([#347](https://github.com/swarm-routing/Termite/issues/347)), so their shares
+sum to more than 100 %; the reading uses neither.
 
 `Config::deadEndBounce` does not reduce this cost: these runs reach no dead
 end, so the option never acts.
