@@ -174,6 +174,16 @@ private:
             ns3::termite::ReadPacketHeader(FromBytes(std::vector<uint8_t>(7, 1)), kUdp).has_value(),
             false, "shorter than a UDP header");
 
+        // A first fragment keeps its whole datagram's UDP length (#98).
+        const Ptr<Packet> firstPart = datagram->CreateFragment(0, 40);
+        const Ptr<Packet> firstOn = ns3::termite::AddPacketHeader(firstPart, kUdp, headers[0]);
+        const auto onAir = Bytes(firstOn);
+        NS_TEST_EXPECT_MSG_EQ(((uint32_t{onAir[4]} << 8) | onAir[5]), on->GetSize(),
+                              "the datagram's length and the header's");
+        NS_TEST_EXPECT_MSG_EQ(
+            (Bytes(ns3::termite::StripPacketHeader(firstOn, kUdp)) == Bytes(firstPart)), true,
+            "stripped back, byte for byte");
+
         // ns-3's Serialize writes the core codec's bytes (#90).
         for (const PacketHeader& h : headers) {
             std::vector<uint8_t> core;
@@ -205,9 +215,19 @@ private:
         const auto whole = ns3::termite::ReadFrameHeader(frame(0));
         NS_TEST_ASSERT_MSG_EQ(whole.has_value(), true, "reads from a whole frame");
         NS_TEST_EXPECT_MSG_EQ((*whole == h), true, "same header back");
+        // In a later fragment the header is at the front of the payload, never
+        // read after what would be a UDP header in a first one (#98).
         for (uint16_t offset : {8, 256 * 8, 1480}) {
             NS_TEST_EXPECT_MSG_EQ(ns3::termite::ReadFrameHeader(frame(offset)).has_value(), false,
-                                  "a later fragment has no header");
+                                  "a later fragment's header is not after 8 bytes");
+            Ipv4Header ip;
+            Ptr<Packet> later = frame(offset);
+            later->RemoveHeader(ip);
+            later->RemoveAtStart(8);  // the header now comes first
+            later->AddHeader(ip);
+            const auto front = ns3::termite::ReadFrameHeader(later);
+            NS_TEST_ASSERT_MSG_EQ(front.has_value(), true, "but at the front");
+            NS_TEST_EXPECT_MSG_EQ((*front == h), true, "same header back");
         }
         std::vector<uint8_t> bytes = Bytes(frame(0));
         // The longest IPv4 header (IHL 15): 40 bytes of options in front of UDP.
@@ -387,6 +407,8 @@ public:
         Ptr<MobilityModel> m = m_nodes.Get(i)->GetObject<MobilityModel>();
         Simulator::Schedule(Seconds(at), [m, where] { m->SetPosition(where); });
     }
+    /// Node `i`'s device takes packets of at most `mtu` bytes.
+    void SetMtu(uint32_t i, uint16_t mtu) { m_devs.Get(i)->SetMtu(mtu); }
     /// At `at`, node `i` shuts down, crashes or starts (its protocol, IPv4
     /// interfaces and radio; #92).
     void Lifecycle(double at, uint32_t i, SwarmLifecycleOp op) {
@@ -416,11 +438,12 @@ public:
     }
 
     /// Node `from` sends `count` data packets of kPayload bytes to `to`.
-    void Send(double at, double interval, uint32_t count, uint32_t from, Ipv4Address to) {
+    void Send(double at, double interval, uint32_t count, uint32_t from, Ipv4Address to,
+              uint32_t payload = kPayload) {
         Ptr<Socket> s = Socket::CreateSocket(m_nodes.Get(from), UdpSocketFactory::GetTypeId());
         m_sockets.push_back(s);
         for (uint32_t k = 0; k < count; ++k) {
-            Simulator::Schedule(Seconds(at + interval * k), &Net::SendData, this, s, to);
+            Simulator::Schedule(Seconds(at + interval * k), &Net::SendData, this, s, to, payload);
         }
     }
 
@@ -495,8 +518,8 @@ private:
         m_sockets.push_back(s);
     }
 
-    void SendData(Ptr<Socket> s, Ipv4Address to) {
-        s->SendTo(Create<Packet>(kPayload), 0, InetSocketAddress(to, kDataPort));
+    void SendData(Ptr<Socket> s, Ipv4Address to, uint32_t payload) {
+        s->SendTo(Create<Packet>(payload), 0, InetSocketAddress(to, kDataPort));
     }
 
     static void Receive(Net* net, uint32_t node, Ptr<Socket> s) {
@@ -1424,6 +1447,63 @@ std::unique_ptr<Net> Diamond(uint32_t seed, bool observe = false,
     return n;
 }
 
+/// Datagrams larger than the MTU (#98), over two hops both ways: IPv4
+/// fragments them, and each arrives whole.
+class FragmentTestCase : public TestCase {
+public:
+    FragmentTestCase() : TestCase("fragments: a datagram above the MTU arrives whole") {}
+
+private:
+    void DoRun() override {
+        for (const uint32_t payload : {2260u, 3000u, 6000u}) {
+            Net net({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, 1);
+            net.Send(2.0, 0.5, 20, 0, net.Addr(2), payload);
+            net.Send(2.2, 0.5, 20, 2, net.Addr(0), payload);
+            net.Run(15.0);
+            NS_TEST_EXPECT_MSG_GT(net.received[2], 16u, "0 to 2, " << payload << " bytes");
+            NS_TEST_EXPECT_MSG_GT(net.received[0], 16u, "2 to 0, " << payload << " bytes");
+            NS_TEST_EXPECT_MSG_EQ((net.sizes == std::set<uint32_t>{payload}), true,
+                                  "whole datagrams only");
+        }
+        // 2245 bytes are the most that fit Wi-Fi's 2296-byte MTU with the IPv4
+        // (20), UDP (8) and Termite (23) headers: one decision per hop there,
+        // two from 2246 on.
+        std::map<uint32_t, uint32_t> ids;
+        for (const uint32_t payload : {2245u, 2246u}) {
+            Net net({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, 1);
+            net.Send(2.0, 0.5, 1, 0, net.Addr(2), payload);
+            net.Run(6.0);
+            NS_TEST_EXPECT_MSG_EQ(net.received[2], 1u, payload << " bytes arrive");
+            NS_TEST_EXPECT_MSG_EQ((net.sizes == std::set<uint32_t>{payload}), true, "whole");
+            for (std::size_t i = 0; i < net.actions.size(); ++i) {
+                if (net.actionNodes[i] == 2 &&
+                    net.actions[i] == static_cast<uint8_t>(RouteAction::Deliver))
+                    ++ids[payload];
+            }
+        }
+        NS_TEST_EXPECT_MSG_EQ(ids[2245], 1u, "a datagram that fits is one packet");
+        NS_TEST_EXPECT_MSG_EQ(ids[2246], 2u, "one byte more is two");
+
+        // A relay with a smaller MTU drops with a reason: nothing arrives, in
+        // part or whole, and its error callback says so.
+        Net net({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, 1);
+        net.SetMtu(1, 1000);
+        uint32_t drops = 0;
+        net.L3(1)->TraceConnectWithoutContext("Drop", MakeBoundCallback(&CountRouteErrors, &drops));
+        net.Send(2.0, 0.5, 4, 0, net.Addr(2), 2000);
+        net.Send(2.1, 0.5, 4, 0, net.Addr(2), 900);
+        net.Run(6.0);
+        NS_TEST_EXPECT_MSG_EQ((net.sizes == std::set<uint32_t>{900}), true,
+                              "only what fits the relay's link arrives");
+        NS_TEST_EXPECT_MSG_EQ(drops, 4u, "each one above it is dropped with an error");
+    }
+
+    static void CountRouteErrors(uint32_t* count, const Ipv4Header&, Ptr<const Packet>,
+                                 Ipv4L3Protocol::DropReason reason, Ptr<Ipv4>, uint32_t) {
+        if (reason == Ipv4L3Protocol::DROP_ROUTE_ERROR) ++*count;
+    }
+};
+
 /// A relay goes down and starts again (#92): on the chain 0 - 1 - 2 with data
 /// both ways, node 1 goes down at 10 s and is back at 15 s.
 class NodeRestartTestCase : public TestCase {
@@ -1883,6 +1963,7 @@ public:
         AddTestCase(new ObserverTestCase, TestCase::Duration::QUICK);
         AddTestCase(new NodeRestartTestCase(SwarmLifecycleOp::Crash), TestCase::Duration::QUICK);
         AddTestCase(new NodeRestartTestCase(SwarmLifecycleOp::Shutdown), TestCase::Duration::QUICK);
+        AddTestCase(new FragmentTestCase, TestCase::Duration::QUICK);
         AddTestCase(new NodeStartsLateTestCase, TestCase::Duration::QUICK);
         AddTestCase(new CrashInReleaseTestCase(false), TestCase::Duration::QUICK);
         AddTestCase(new CrashInReleaseTestCase(true), TestCase::Duration::QUICK);

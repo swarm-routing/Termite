@@ -18,6 +18,7 @@
 #include "ns3/udp-header.h"
 #include "ns3/uinteger.h"
 
+#include <algorithm>
 #include <deque>
 #include <limits>
 #include <map>
@@ -436,7 +437,7 @@ void RoutingProtocol::Release(core::NodeAddress destination,
         if (!e.ecb.IsNull()) e.ecb(payload, out, Socket::ERROR_NOROUTETOHOST);
     };
     for (DeferredPacket& e : GetDeferredQueue()->Release(ToIpv4Address(destination))) {
-        const uint8_t protocol = e.header.GetProtocol();
+        const uint8_t protocol = TransportOf(e.header);
         const auto held = ReadPacketHeader(e.packet, protocol);
         const Decision* decision = nullptr;
         if (held) {
@@ -475,7 +476,7 @@ void RoutingProtocol::Release(core::NodeAddress destination,
         Ipv4Header out = e.header;
         out.SetPayloadSize(q->GetSize());
         GetDeferredQueue()->NoteForwarded(e);
-        ForwardData(q, out, next, e.ucb);
+        Forward(q, out, next, e.ucb, e.ecb);
     }
 }
 
@@ -504,7 +505,7 @@ void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& h
     // ([R05] §4.3.4; #202). OnLinkFailure has removed the row already; the
     // core's header on the packet names the next hop it left for.
     if (!m_router) return;
-    const uint8_t protocol = header.GetProtocol();
+    const uint8_t protocol = TransportOf(header);
     const auto sent = ReadPacketHeader(p, protocol);
     if (!sent) return;
     const uint32_t life = m_life;
@@ -533,7 +534,7 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
                                  const LocalDeliverCallback& lcb, const ErrorCallback& ecb) {
     const Ipv4Address dst = header.GetDestination();
     bool control = false;
-    if (header.GetProtocol() == kUdpProtocol) {
+    if (TransportOf(header) == kUdpProtocol) {
         UdpHeader udp;
         // A control packet leaves a control socket bound to kTermitePort, so
         // both its ports are kTermitePort. A data packet keeps its own UDP
@@ -562,14 +563,18 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         Ipv4Header own = header;
         own.SetTtl(header.GetTtl() + 1);
         const uint32_t life = m_life;
-        const auto d = m_router->originate(ToNodeAddress(dst));
-        const core::PacketHeader in{core::PacketType::Data, ToNodeAddress(MainAddress())};
-        Carry(life, d, d.message ? *d.message : in, p, own, iif, ucb, lcb, ecb);
+        for (const auto& [piece, h] : Fragments(p, own)) {
+            // A fragment that took the node down takes the rest with it.
+            const auto d =
+                life == m_life ? m_router->originate(ToNodeAddress(dst)) : Decision::drop();
+            const core::PacketHeader in{core::PacketType::Data, ToNodeAddress(MainAddress())};
+            Carry(life, d, d.message ? *d.message : in, piece, h, iif, ucb, lcb, ecb);
+        }
         return true;
     }
     // From a neighbour: the Termite header rides after the UDP header (in
     // front of any other transport header).
-    const uint8_t protocol = header.GetProtocol();
+    const uint8_t protocol = TransportOf(header);
     const auto h = ReadPacketHeader(p, protocol);
     if (!h || h->destination != ToNodeAddress(dst)) {
         NS_LOG_DEBUG("no valid Termite header on a data packet for " << dst);
@@ -579,6 +584,57 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
     const Decision d = m_router->onReceive(*h);
     Carry(life, d, *h, StripPacketHeader(p, protocol), header, iif, ucb, lcb, ecb);
     return true;
+}
+
+uint32_t RoutingProtocol::SmallestMtu(std::optional<Ipv4Address> next) const {
+    uint32_t mtu = std::numeric_limits<uint32_t>::max();
+    for (uint32_t i = 0; i < m_ip->GetNInterfaces(); ++i) {
+        if (!m_ip->IsUp(i)) continue;
+        bool counts = !next;
+        for (uint32_t a = 0; !counts && a < m_ip->GetNAddresses(i); ++a) {
+            const Ipv4InterfaceAddress own = m_ip->GetAddress(i, a);
+            counts = own.GetMask().IsMatch(own.GetLocal(), *next);
+        }
+        if (counts) mtu = std::min<uint32_t>(mtu, m_ip->GetMtu(i));
+    }
+    return mtu;
+}
+
+std::vector<std::pair<Ptr<const Packet>, Ipv4Header>>
+RoutingProtocol::Fragments(Ptr<const Packet> payload, const Ipv4Header& header) const {
+    // Fidelity "ch. 4: a datagram above the MTU" (#98). Which interface each
+    // fragment leaves on is decided per fragment, so it must fit them all.
+    const uint32_t overhead =
+        header.GetSerializedSize() + static_cast<uint32_t>(core::kPacketWireSize);
+    const uint32_t mtu = SmallestMtu();
+    // Every fragment but the last carries a multiple of 8 bytes (RFC 791).
+    const uint32_t room = mtu > overhead ? (mtu - overhead) & ~uint32_t{7} : 0;
+    if (payload->GetSize() + overhead <= mtu || room == 0) return {{payload, header}};
+    std::vector<std::pair<Ptr<const Packet>, Ipv4Header>> out;
+    for (uint32_t at = 0; at < payload->GetSize(); at += room) {
+        const uint32_t size = std::min(room, payload->GetSize() - at);
+        Ipv4Header h = header;
+        h.SetFragmentOffset(static_cast<uint16_t>(header.GetFragmentOffset() + at));
+        if (at + size < payload->GetSize()) h.SetMoreFragments();  // the last keeps the flag it had
+        h.SetPayloadSize(static_cast<uint16_t>(size));
+        out.emplace_back(payload->CreateFragment(at, size), h);
+    }
+    return out;
+}
+
+void RoutingProtocol::Forward(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address next,
+                              const UnicastForwardCallback& ucb, const ErrorCallback& ecb) {
+    // IPv4 would cut a packet above this link's MTU into fragments of which
+    // only the first has Termite's header. The source has made it fit its own
+    // links, so only a relay with a smaller MTU gets here (#98).
+    if (p->GetSize() + header.GetSerializedSize() > SmallestMtu(next)) {
+        NS_LOG_WARN("packet of " << p->GetSize() << " bytes from " << header.GetSource() << " to "
+                                 << header.GetDestination() << " is above the MTU towards " << next
+                                 << ": dropped");
+        if (!ecb.IsNull()) ecb(p, header, Socket::ERROR_MSGSIZE);
+        return;
+    }
+    ForwardData(p, header, next, ucb);
 }
 
 void RoutingProtocol::Carry(uint32_t life, const swarm::core::RouteDecision<core::PacketHeader>& d,
@@ -602,9 +658,9 @@ void RoutingProtocol::Carry(uint32_t life, const swarm::core::RouteDecision<core
     case RouteAction::Unicast: {
         // The core's header for this hop, right after the UDP header (in
         // front of any other transport header).
-        Ptr<Packet> q = AddPacketHeader(payload, header.GetProtocol(), *d.message);
+        Ptr<Packet> q = AddPacketHeader(payload, TransportOf(header), *d.message);
         out.SetPayloadSize(q->GetSize());
-        ForwardData(q, out, next, ucb);
+        Forward(q, out, next, ucb, ecb);
         return;
     }
     case RouteAction::Deliver:
@@ -617,7 +673,7 @@ void RoutingProtocol::Carry(uint32_t life, const swarm::core::RouteDecision<core
     case RouteAction::Queue: {
         // Fidelity "ch. 4: unknown destination" (#200): held with the header
         // the core holds, until Release or the rreq timeout (Output::discard).
-        Ptr<Packet> q = AddPacketHeader(payload, header.GetProtocol(), *d.message);
+        Ptr<Packet> q = AddPacketHeader(payload, TransportOf(header), *d.message);
         out.SetPayloadSize(q->GetSize());
         Defer(q, out, ucb, ecb);
         return;
