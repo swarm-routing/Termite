@@ -6,11 +6,7 @@ section a task needs, not the whole file.
 
 ## Current state
 
-**Status: v0.1.0 released (2026-11-11, ungated); v0.2.0 in progress** ([`docs/roadmap.md`](docs/roadmap.md); the protocol issue is #6, under epic #3, the org's Phase 5, swarm-routing/.github#51). On `main`:
-
-- `core/` has the data path of the dissertation's ch. 4 (`core/termite-router.{h,cc}`, `core/termite-packet.{h,cc}`): the eq. 4.1 deposit on every packet, promiscuous reception, the forwarded-ID duplicate list, eq. 4.3 forwarding, the dead end (dropped; the bounce is a default-off option), periodic decay and the versioned header. It reports through swarm-core's router observer ([`docs/observer.md`](docs/observer.md)).
-- `ns3/` is the contrib module `termite`: the adapter carries the core's decisions out on swarm-core's `SwarmRoutingBase`, with the header on every data packet, and registers the `termite` arm of ns3-tools' `routing-compare`.
-- Missing (#6): route requests and replies, hello, seed and next-hop failure. Until a node can learn a destination it has not heard from, a fresh network delivers nothing, so there is no example and no determinism program yet, and the campaigns of #31 and #59 have nothing to measure.
+The released version and what works are in the README's [Status](README.md#status), the plan in [`docs/roadmap.md`](docs/roadmap.md); how the code is laid out is in [`docs/architecture.md`](docs/architecture.md).
 
 Where it comes from: before this repository, Termite existed only as AntHocNet's `termite` comparator arm (GPL-2.0-only, `ns3/baselines/adaptive/`). In AntHocNet v2.5.0 it built, passed the delivery smoke (19.6 %) and **missed its anchor** (the trend points the right way; the CIs span zero), so it shipped as an infeasibility verdict. Its fidelity sheet was written from Roth's 2005 dissertation (chapter 4, Table 4.1; anchor from §4.4); the GLOBECOM 2003 paper and the SIDM 2005 copy were never read (swarm-routing/AntHocNet#587). This repository has since read the GLOBECOM 2003 paper's algorithm section, which gives F, γc and the dead-end rule (#22, 2026-11-24). The SIDM 2005 copy is still unread: #22 reviews [`docs/fidelity.md`](docs/fidelity.md) against it once it is in hand.
 
@@ -28,8 +24,10 @@ Terms as [`docs/fidelity.md`](docs/fidelity.md) uses them, for the ch. 4 version
 - **Decay**: every entry is multiplied by e^(−τ) once per decay period (eq. 4.2; τ = 0.105, period 1 s).
 - **Bounce**: what a node does with a data packet whose destination it knows but for which the only neighbour is the arrival link: it sends the packet back on that link. The node that gets it back sets its entry for that destination through the dead-end neighbour to the floor; the return is exempt from the duplicate list. Off by default (`Config::deadEndBounce`): the 2003 paper drops such a packet, and so does `core/` (maintainer decision 2026-11-24, #6).
 - **Duplicate list**: the capped list of message IDs a node has forwarded; a copy whose ID is on it is dropped without a table update.
-- **Seed**: a control packet that walks at random (TTL 4, every 30 s) to advertise its origin, so destinations stay known. Not implemented yet (#6).
+- **Seed**: a control packet that walks at random (TTL 4, every 30 s) to advertise its origin, so destinations stay known.
 
 ## Open questions
 
-- Why did AntHocNet's arm miss its anchor: the arm (fidelity), the scenario (AntHocNet's anchor cell vs §4.4's setup) or power (seeds)? Pre-registered before code (AGENTS.md rule 12) on #5, accepted 2026-11-10; #59 runs the pre-registered cells and applies the decision rule. It waits for an arm that delivers (#6) and for #95.
+- What do the papers not yet read (SIDM and others) change in [`docs/fidelity.md`](docs/fidelity.md)? #22 reviews the sheet against them once they are in hand.
+
+Answered: why AntHocNet's arm missed its anchor (pre-registered on #5). Under #5's Amendment 1 the outcome is H3, power; H1, that the arm caused it, is not supported: [`docs/roadmap.md`](docs/roadmap.md) and [`docs/fidelity.md`](docs/fidelity.md#anchor-of-record-run-s).

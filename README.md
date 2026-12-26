@@ -11,13 +11,94 @@
 | Community & docs | [![Colony Arena: Termite](https://img.shields.io/badge/Colony%20Arena-project%20page-orange)](https://swarm-routing.github.io/projects/Termite/) [![Open RCAPA](https://img.shields.io/github/issues/swarm-routing/Termite/rcapa?label=open%20RCAPA&color=blue)](https://github.com/swarm-routing/Termite/blob/main/docs/rcapa/README.md) [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-yellow)](https://www.conventionalcommits.org) |
 <!-- org-sync:end badges -->
 
-Termite (Roth & Wicker, 2003/2005) as a standalone swarm routing protocol for MANETs: routing state rides inside data packets (stigmergy), with no control ants and randomised multipath forwarding. A simulator-agnostic `core/` plus the ns-3 contrib module `termite` on [`swarm-core`](https://github.com/swarm-routing/ns3-swarm-core).
+Termite is a routing protocol for mobile ad-hoc networks by stigmergy, from [Roth and Wicker, 2003](https://doi.org/10.1109/glocom.2003.1258772) and Roth's [2005 dissertation](https://hdl.handle.net/1813/240): the routing state rides inside the data packets, there are no control ants, and each packet draws its next hop at random from a pheromone table.
+This repository implements the dissertation's ch. 4 version as a simulator-free `core/` (C++23) and the ns-3 contrib module `termite`, on [`swarm-core`](https://github.com/swarm-routing/swarm-core).
+It is for researchers who compare ad-hoc routing protocols, and for anyone who wants to run or embed the algorithm without a simulator.
 
-**Status:** the org's Phase 5 ([.github#51](https://github.com/swarm-routing/.github/issues/51)); `core/` runs in ns-3 as the module `termite` (header codec, adapter, helper, `test.py -s termite`, and the `termite` arm of ns3-tools' `routing-compare`); it carries the data path, route requests and replies, hello, seed and next-hop failure (#6). The anchor is run S, §4.4's speed trend scaled to the harness field: it passed under #5's Amendment 1 on 2026-12-09 ([verdict](https://github.com/swarm-routing/Termite/issues/5#issuecomment-7540105464), #295, [docs/fidelity.md](docs/fidelity.md) "Anchor of record"). See [AGENTS.md](AGENTS.md) for the plan. To install it, see [docs/install.md](docs/install.md).
+## Status
 
-**Release status:** from v0.2.0 on, releases clear the three gates of org golden rule 6 (fidelity sheet, per-PR delivery smoke, anchor), the anchor under #5's Amendment 1, and ship `core/`, the ns-3 module `termite` and `docs/`. v0.1.0 came before the gates (maintainer decision 2026-11-10), and no number from it counts as a benchmark result. Releases are cut by [`release.yml`](https://github.com/swarm-routing/Termite/blob/main/.github/workflows/release.yml) and listed under [Releases](https://github.com/swarm-routing/Termite/releases).
+- **Released:** v0.2.0 (2026-12-23), the first release to clear the org's three gates: the [fidelity sheet](docs/fidelity.md), the delivery smoke on every pull request, and the anchor, which reproduces the dissertation's speed trend (§4.4) at a scaled field, under Amendment 1 of its pre-registration ([verdict](https://github.com/swarm-routing/Termite/issues/5#issuecomment-7540105464), [docs/fidelity.md](docs/fidelity.md) "Anchor of record"). v0.1.0 came before the gates: no number from it counts as a benchmark result.
+- **Works:** the ch. 4 data path, route requests and replies, hello, seed, and the resend of a packet whose next hop failed.
+- **Known cost:** Termite needs traffic in both directions. Only packets from a destination refresh the trail towards it, so one-way flows lose about half their packets even when no node moves: 53.44 % delivered on `static-mesh` against AODV's 94.64 % (v0.2.0, 20 seeds, swarm-routing/benchmarks#243). The cause and the split of the losses: [docs/fidelity.md](docs/fidelity.md#delivery-cost-under-one-way-traffic).
+- **Not yet:** the wire format and the `core/` API are not frozen; that is v1.0.0.
 
-**Known cost:** Termite needs traffic in both directions. Only packets from a destination refresh the trail towards it, so one-way flows lose about half their packets even when no node moves: 53.44 % delivered on `static-mesh` against AODV's 94.64 % (v0.2.0, 20 seeds, swarm-routing/benchmarks#243). The cause and the split of the losses are in [docs/fidelity.md](docs/fidelity.md#delivery-cost-under-one-way-traffic).
+The plan: [docs/roadmap.md](docs/roadmap.md).
+
+## Quick start
+
+With `git`, `make` and Docker, run three flows across a fresh 4 x 4 grid in ns-3:
+
+```bash
+git clone https://github.com/swarm-routing/Termite.git && cd Termite
+make swarm-adapter   # clones the ns-3 module swarm-core next to this checkout, at the pinned release
+docker run --rm -v "$PWD:/src/termite:ro" -v "$PWD/../swarm-adapter-ns3:/src/swarm-adapter-ns3:ro" \
+    ghcr.io/swarm-routing/ns3-dev:latest-debug \
+    ns3-build-contrib --run "termite-grid --seed=1" \
+    swarm-core=/src/swarm-adapter-ns3 termite=/src/termite/ns3
+```
+
+After the build it prints the packets sent and received per flow, and a hash of every routing decision, the same on every run with the same seed:
+
+```text
+##FLOW## src=0 dst=15 sent=144 received=142
+##FLOW## src=15 dst=0 sent=144 received=144
+##FLOW## src=4 dst=7 sent=144 received=78
+##TRACE## decisions=3066 fnv=a7524c2f42e7e88f
+```
+
+Installing it, `core/` without ns-3 included: [docs/install.md](docs/install.md). Building, testing and the comparison harness: [docs/development.md](docs/development.md).
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant S as Source
+    participant A as Relay A
+    participant B as Neighbour B
+    participant D as Destination
+    S->>A: RREQ, a random walk
+    A->>D: RREQ
+    D-->>A: RREP
+    A-->>S: RREP, lays the trail to D
+    S->>A: data + 23-byte header
+    A->>D: data, header rewritten for this hop
+    A-)B: the same frame, overheard: B learns the way to S
+    D->>A: data back to S
+    A->>S: refreshes the trail to D
+```
+
+Each node keeps a table of pheromone per neighbour and destination. Every packet it receives or overhears from source *s* through neighbour *r* adds pheromone for "*s* through *r*" (eq. 4.1), and every second all pheromone decays by a constant factor (eq. 4.2). So traffic lays and refreshes the trail back to its own source, and trails nobody uses fade.
+
+A packet's next hop is drawn at random, in proportion to the pheromone each neighbour holds for its destination, never back to the neighbour it came from (eq. 4.3). Several paths carry traffic at once, the stronger ones more of it.
+
+Control packets only fill gaps: a node with an empty table sends hellos, every node sends a seed that walks 4 hops every 30 s, and data for an unknown destination is held while two route requests walk the network. In full: [docs/architecture.md](docs/architecture.md).
+
+## Configuration
+
+Every field of `core::Config` is an ns-3 attribute. The ones a first user changes:
+
+- `Sensitivity` (default `2`): the exponent of the next-hop draw; higher favours the strongest trail more.
+- `DecayRate` (default `0.105` per decay period): how fast unused trails fade.
+- `DataTtl` (default `32` hops): how far a data packet may travel.
+- `SeedPeriod` (default `30` s): how often a node advertises itself; `0` sends no seeds.
+
+```bash
+--ns3::termite::RoutingProtocol::Sensitivity=10   # to a program that calls CommandLine::Parse
+```
+
+Every parameter, its default, unit, range and source: [docs/configuration.md](docs/configuration.md).
+
+## Documentation
+
+| Page | What it answers |
+|---|---|
+| [docs/README.md](docs/README.md) | The map of every page. |
+| [docs/architecture.md](docs/architecture.md) | The layers and ports, each class with its file. |
+| [docs/configuration.md](docs/configuration.md) | Every parameter: default, unit, source. |
+| [docs/fidelity.md](docs/fidelity.md) | What matches the paper, and every deviation. |
+| [docs/install.md](docs/install.md) | Installing it, per platform and simulator release. |
+| [Class documentation](https://swarm-routing.github.io/Termite/api/) | Every public class, port and function. |
+| [Project page](https://swarm-routing.github.io/projects/Termite/) | The project on the org's site. |
 
 <!-- org-sync:begin citing -->
 ## Releases & citing
