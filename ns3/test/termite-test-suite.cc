@@ -1518,7 +1518,8 @@ private:
         std::vector<std::string> trace;
         uint32_t before = 0;  ///< data delivered by 10 s
         uint32_t down = 0;    ///< by 15 s
-        uint32_t end = 0;     ///< by 40 s
+        uint32_t back0 = 0;   ///< delivered to node 0 from 15 s to 40 s
+        uint32_t back2 = 0;   ///< and to node 2
         bool knewBefore = false;
         bool knewDown = false;
         bool knewAtStart = false;
@@ -1541,12 +1542,15 @@ private:
         }
         Simulator::Schedule(Seconds(14.999), [&] {
             r.down = delivered();
+            r.back0 = net.received[0];
+            r.back2 = net.received[2];
             r.knewDown = knows();
         });
         // The same instant as the start, scheduled after it: before any frame.
         Simulator::Schedule(Seconds(15.0), [&] { r.knewAtStart = knows(); });
         net.Run(40.0);
-        r.end = delivered();
+        r.back0 = net.received[0] - r.back0;
+        r.back2 = net.received[2] - r.back2;
         r.trace = net.trace;
         return r;
     }
@@ -1560,9 +1564,10 @@ private:
                                     "no delivery through a relay that is down (one may be in "
                                     "flight)");
         NS_TEST_EXPECT_MSG_EQ(a.knewAtStart, false, "no route survives the restart");
-        // 184 are sent after the restart; the ends find the relay again by
-        // hellos, or at the latest by seeds (one per 30 s).
-        NS_TEST_EXPECT_MSG_GT(a.end - a.down, 60u, "delivery recovers");
+        // 92 are sent each way after the restart; the ends find the relay again
+        // by hellos, or at the latest by seeds (one per 30 s).
+        NS_TEST_EXPECT_MSG_GT(a.back0, 30u, "delivery recovers from node 2 to node 0");
+        NS_TEST_EXPECT_MSG_GT(a.back2, 30u, "delivery recovers from node 0 to node 2");
         for (const auto& line : a.trace) {
             std::istringstream in(line);
             int64_t ns = 0;
