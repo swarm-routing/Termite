@@ -275,6 +275,76 @@ void TestHeldTimeoutAndCap(Checker& c) {
 
 namespace {
 
+/// An EventQueue that cancels, as ns-3's scheduler does: a cancelled timer's
+/// callback never runs.
+class CancellingQueue : public EventQueue {
+public:
+    swarm::core::TimerHandle scheduleCancellable(swarm::core::Time delay,
+                                                 std::function<void()> callback) override {
+        const swarm::core::TimerHandle handle = ++next_;
+        live_.insert(handle);
+        schedule(delay, [this, handle, cb = std::move(callback)] {
+            if (live_.erase(handle) == 0) return;
+            ++ran_;
+            cb();
+        });
+        return handle;
+    }
+    void cancel(swarm::core::TimerHandle timer) override {
+        cancelled_ += static_cast<int>(live_.erase(timer));
+    }
+    /// Cancellable timers still to run, that ran, and cancelled before they ran.
+    std::size_t live() const { return live_.size(); }
+    int ran() const { return ran_; }
+    int cancelled() const { return cancelled_; }
+
+private:
+    swarm::core::TimerHandle next_ = swarm::core::kNoTimer;
+    std::set<swarm::core::TimerHandle> live_;
+    int ran_ = 0;
+    int cancelled_ = 0;
+};
+
+}  // namespace
+
+/// A timer that went stale is cancelled, so its handler never runs (#90): the
+/// rreq timeout once its request is answered, the pending hello once the
+/// table is not empty. One still current runs.
+void TestStaleTimersCancelled(Checker& c) {
+    CancellingQueue events;
+    SeededRng rng(1);
+    Router router(0, Config{}, rng, events);
+    Sink sink;
+    router.setOutput(&sink);
+    router.start();
+    c.check(events.live() == 1, "the first hello is pending");
+    hearOnce(router, 1, 1, 1);
+    c.check(events.cancelled() == 1 && events.live() == 0, "a frame heard cancels it");
+
+    router.originate(9);
+    c.check(router.requesting(9) && events.live() == 1, "a request: its timeout is pending");
+    hearOnce(router, 9, 1, 2);
+    c.check(!router.requesting(9) && events.cancelled() == 2 && events.live() == 0,
+            "the destination known: the timeout is cancelled");
+    events.runUntil(3.0);
+    c.check(events.ran() == 0 && sink.discarded.empty(), "neither cancelled handler acts");
+
+    router.originate(8);
+    events.runUntil(6.0);
+    c.check(events.ran() == 1 && sink.discarded.size() == 1 && !router.requesting(8),
+            "an unanswered request still times out");
+
+    // The first hello runs, and the tick after it is the one cancelled.
+    router.onLinkLost(1);
+    events.runUntil(6.2);
+    c.check(events.ran() == 2 && events.live() == 1, "the table emptied: a new run of hellos");
+    hearOnce(router, 1, 1, 3);
+    events.runUntil(9.0);
+    c.check(events.ran() == 2 && events.cancelled() == 3, "its next tick is cancelled too");
+}
+
+namespace {
+
 /// Each node has heard one frame from each neighbour, and nothing more: the
 /// neighbour discovery hello does in a fresh network (#201).
 void knowNeighbours(Network& net, const std::vector<std::pair<NodeAddress, NodeAddress>>& links) {
