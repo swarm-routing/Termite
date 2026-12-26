@@ -347,7 +347,8 @@ void RoutingProtocol::DoInitialize() {
     m_output = std::make_unique<Output>(*this);
     m_router->setObserver(&Observer());
     m_router->setOutput(m_output.get());
-    m_router->start();
+    // Shut down before the simulation started: Start() begins (#92).
+    if (!IsDown()) m_router->start();
     // Promiscuous reception ([R05] §4.2.2): frames addressed to other nodes,
     // on every device but the loopback.
     if (Ptr<Node> node = GetObject<Node>()) {
@@ -428,6 +429,12 @@ void RoutingProtocol::Release(core::NodeAddress destination,
     for (const Decision& d : decisions) {
         if (d.message) byKey[core::keyOf(*d.message)].push_back(&d);
     }
+    const uint32_t life = m_life;
+    const auto lose = [](const DeferredPacket& e, Ptr<const Packet> payload) {
+        Ipv4Header out = e.header;
+        out.SetPayloadSize(payload->GetSize());
+        if (!e.ecb.IsNull()) e.ecb(payload, out, Socket::ERROR_NOROUTETOHOST);
+    };
     for (DeferredPacket& e : GetDeferredQueue()->Release(ToIpv4Address(destination))) {
         const uint8_t protocol = e.header.GetProtocol();
         const auto held = ReadPacketHeader(e.packet, protocol);
@@ -440,7 +447,12 @@ void RoutingProtocol::Release(core::NodeAddress destination,
             }
         }
         const Ptr<Packet> payload = held ? StripPacketHeader(e.packet, protocol) : e.packet->Copy();
-        Ipv4Header out = e.header;
+        // A trace or an error callback of an earlier packet took the node
+        // down: the rest are lost with it, as the base loses what it holds.
+        if (life != m_life) {
+            lose(e, payload);
+            continue;
+        }
         if (!decision || decision->action != RouteAction::Unicast) {
             // Dropped by the core (TTL, a dead end), or a packet it no
             // longer holds: dropped through its error callback.
@@ -448,19 +460,38 @@ void RoutingProtocol::Release(core::NodeAddress destination,
                 m_dataTrace(ToIpv4Address(held->source), held->messageId,
                             static_cast<uint8_t>(RouteAction::Drop), Ipv4Address());
             }
-            out.SetPayloadSize(payload->GetSize());
-            if (!e.ecb.IsNull()) e.ecb(payload, out, Socket::ERROR_NOROUTETOHOST);
+            lose(e, payload);
             continue;
         }
         const Decision& d = *decision;
         const Ipv4Address next = ToIpv4Address(d.nextHop);
         m_dataTrace(ToIpv4Address(held->source), held->messageId,
                     static_cast<uint8_t>(RouteAction::Unicast), next);
+        if (life != m_life) {
+            lose(e, payload);
+            continue;
+        }
         Ptr<Packet> q = AddPacketHeader(payload, protocol, *d.message);
+        Ipv4Header out = e.header;
         out.SetPayloadSize(q->GetSize());
         GetDeferredQueue()->NoteForwarded(e);
         ForwardData(q, out, next, e.ucb);
     }
+}
+
+void RoutingProtocol::DoNodeShutdown() {
+    // Fidelity "ch. 4: a node leaves or restarts": no leaving control.
+    ++m_life;
+    if (m_router) m_router->reset();
+}
+
+void RoutingProtocol::DoNodeCrash() {
+    ++m_life;
+    if (m_router) m_router->reset();
+}
+
+void RoutingProtocol::DoNodeStart() {
+    if (m_router) m_router->start();
 }
 
 void RoutingProtocol::OnLinkFailure(Ipv4Address neighbor) {
@@ -476,7 +507,9 @@ void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& h
     const uint8_t protocol = header.GetProtocol();
     const auto sent = ReadPacketHeader(p, protocol);
     if (!sent) return;
+    const uint32_t life = m_life;
     const Decision d = m_router->onUndelivered(*sent, ToNodeAddress(prev));
+    if (life != m_life) return;  // a trace took the node down: lost with it
     const Ipv4Address next =
         d.action == RouteAction::Unicast ? ToIpv4Address(d.nextHop) : Ipv4Address();
     m_dataTrace(ToIpv4Address(sent->source), sent->messageId, static_cast<uint8_t>(d.action), next);
@@ -484,6 +517,7 @@ void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& h
     if (d.action == RouteAction::Drop && m_router->droppedOnTtl())
         m_ttlDropTrace(header, StripPacketHeader(p, protocol));
     if (d.action != RouteAction::Unicast || !d.message) return;  // lost, as before #202
+    if (life != m_life) return;
     Ptr<Packet> q = AddPacketHeader(StripPacketHeader(p, protocol), protocol, *d.message);
     Ipv4Header out = header;
     out.SetPayloadSize(q->GetSize());
@@ -508,8 +542,10 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         control = p->PeekHeader(udp) && udp.GetSourcePort() == kTermitePort &&
                   udp.GetDestinationPort() == kTermitePort;
     }
-    // Control packets, broadcast and multicast are the base's.
-    if (!m_router || !m_ip || !idev || control || dst.IsBroadcast() || dst.IsMulticast()) {
+    // Control packets, broadcast and multicast are the base's; so is a node
+    // that is down, for which it refuses every packet (#92).
+    if (IsDown() || !m_router || !m_ip || !idev || control || dst.IsBroadcast() ||
+        dst.IsMulticast()) {
         return SwarmRoutingBase::RouteInput(p, header, idev, ucb, mcb, lcb, ecb);
     }
     const int32_t iif = m_ip->GetInterfaceForDevice(idev);
@@ -525,9 +561,10 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         // carried: add it back (as SwarmRoutingBase does for its loopback).
         Ipv4Header own = header;
         own.SetTtl(header.GetTtl() + 1);
+        const uint32_t life = m_life;
         const auto d = m_router->originate(ToNodeAddress(dst));
         const core::PacketHeader in{core::PacketType::Data, ToNodeAddress(MainAddress())};
-        Carry(d, d.message ? *d.message : in, p, own, iif, ucb, lcb, ecb);
+        Carry(life, d, d.message ? *d.message : in, p, own, iif, ucb, lcb, ecb);
         return true;
     }
     // From a neighbour: the Termite header rides after the UDP header (in
@@ -538,19 +575,29 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         NS_LOG_DEBUG("no valid Termite header on a data packet for " << dst);
         return false;
     }
-    Carry(m_router->onReceive(*h), *h, StripPacketHeader(p, protocol), header, iif, ucb, lcb, ecb);
+    const uint32_t life = m_life;
+    const Decision d = m_router->onReceive(*h);
+    Carry(life, d, *h, StripPacketHeader(p, protocol), header, iif, ucb, lcb, ecb);
     return true;
 }
 
-void RoutingProtocol::Carry(const swarm::core::RouteDecision<core::PacketHeader>& d,
+void RoutingProtocol::Carry(uint32_t life, const swarm::core::RouteDecision<core::PacketHeader>& d,
                             const core::PacketHeader& in, Ptr<const Packet> payload,
                             const Ipv4Header& header, int32_t iif,
                             const UnicastForwardCallback& ucb, const LocalDeliverCallback& lcb,
                             const ErrorCallback& ecb) {
     const Ipv4Address next =
         d.action == RouteAction::Unicast ? ToIpv4Address(d.nextHop) : Ipv4Address();
-    m_dataTrace(ToIpv4Address(in.source), in.messageId, static_cast<uint8_t>(d.action), next);
+    if (life == m_life)
+        m_dataTrace(ToIpv4Address(in.source), in.messageId, static_cast<uint8_t>(d.action), next);
     Ipv4Header out = header;
+    // A trace took the node down since it was handed the packet: lost with it.
+    if (life != m_life) {
+        out.SetPayloadSize(payload->GetSize());
+        if (d.action != RouteAction::None && !ecb.IsNull())
+            ecb(payload, out, Socket::ERROR_NOROUTETOHOST);
+        return;
+    }
     switch (d.action) {
     case RouteAction::Unicast: {
         // The core's header for this hop, right after the UDP header (in
@@ -588,7 +635,7 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
                                uint16_t /*protocol*/, const Address& /*from*/,
                                const Address& /*to*/, NetDevice::PacketType type) {
     // Only frames addressed to another node: the rest arrive through RouteInput.
-    if (type != NetDevice::PACKET_OTHERHOST || !m_router) return;
+    if (type != NetDevice::PACKET_OTHERHOST || !m_router || IsDown()) return;
     const auto h = ReadFrameHeader(frame);
     if (!h || h->nextHop == m_router->self()) return;
     m_router->onReceive(*h);  // deposits once; an overheard frame is never forwarded

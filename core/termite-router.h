@@ -73,6 +73,10 @@ public:
     explicit DepositRecord(std::size_t capacity) : capacity_(capacity < 1 ? 1 : capacity) {}
     /// True when `key` was new (and is now recorded).
     bool record(const PacketKey& key);
+    void clear() {
+        seen_.clear();
+        order_.clear();
+    }
     std::size_t size() const { return seen_.size(); }
     std::size_t capacity() const { return capacity_; }
 
@@ -92,6 +96,10 @@ public:
     explicit FailedHops(std::size_t capacity) : capacity_(capacity < 1 ? 1 : capacity) {}
     /// Records that `key` failed at `neighbor`; returns every neighbour it failed at.
     const std::set<NodeAddress>& add(const PacketKey& key, NodeAddress neighbor);
+    void clear() {
+        failed_.clear();
+        order_.clear();
+    }
     std::size_t size() const { return failed_.size(); }
 
 private:
@@ -109,6 +117,10 @@ public:
     /// Records that `key` went to `nextHop`; a key already held keeps its age
     /// and takes the new next hop (a bounced packet sent on again).
     void record(const Key& key, NodeAddress nextHop);
+    void clear() {
+        nextHop_.clear();
+        order_.clear();
+    }
     /// The neighbour `key` was last sent to, or kInvalidAddress if not held.
     NodeAddress nextHopOf(const Key& key) const;
     bool contains(const Key& key) const { return nextHop_.count(key) != 0; }
@@ -172,6 +184,20 @@ public:
     /// empty table and the seed timer (#201).
     void start();
 
+    /// The node went down (#92): forgets everything it learned (the table,
+    /// the neighbours, the duplicate, deposit and failure records, the
+    /// pending route requests with the headers they hold) and stops every
+    /// timer. Sends nothing and does not call the output port: the adapter
+    /// drops the held packets itself. The configuration, the ports and the
+    /// message-ID counter stay (fidelity "ch. 4: message IDs across a
+    /// restart"). start() begins again, with fresh phases.
+    ///
+    /// The output port and the observer may call reset() and start() (a trace
+    /// that crashes or restarts the node): inside a call or a timer of this
+    /// router they take effect, in order, when it returns, so nothing is
+    /// cleared under a loop and no timer of the old life is left running.
+    void reset();
+
     /// The local transport sends a data packet to `destination`. Unicast with
     /// the header to send; Queue (header set) when the destination is unknown:
     /// the packet is held and a route request runs (#200); Drop when the held
@@ -227,6 +253,24 @@ public:
 
 private:
     using Key = ForwardedList::Key;
+
+    /// Held by every call and timer that may reach the output port or the
+    /// observer; the outermost one applies the reset() and start() they asked
+    /// for as it ends.
+    class Entry {
+    public:
+        explicit Entry(Router& router) : router_(router) { ++router_.depth_; }
+        ~Entry();
+        Entry(const Entry&) = delete;
+        Entry& operator=(const Entry&) = delete;
+
+    private:
+        Router& router_;
+    };
+    void applyLifecycle();
+    /// What start() and reset() do, once no other call is running.
+    void begin();
+    void clear();
 
     /// A pending route request: the data held for its destination (each
     /// header with the link it arrived on) and its timeout.
@@ -310,13 +354,16 @@ private:
     bool droppedOnTtl_ = false;  // see droppedOnTtl()
     std::uint64_t nextGeneration_ = 0;
     bool started_ = false;        // start() ran
+    int depth_ = 0;               // the Entry objects alive
+    bool resetPending_ = false;   // reset() was called, not applied yet
+    bool startPending_ = false;   // start() was called (after it), not applied yet
     bool helloRunning_ = false;   // a run of hellos is scheduled (#201)
     std::uint64_t helloRun_ = 0;  // the current run's number; ticks of others do nothing
     swarm::core::TimerHandle helloTimer_ = swarm::core::kNoTimer;  // the run's pending tick
     std::vector<swarm::core::WeightedHop> candidates_;  // forward()'s scratch, kept to not allocate
-    /// Timer callbacks capture a weak_ptr to it; destroyed with the router,
-    /// so a pending timer finds it expired and returns (declared last:
-    /// released first).
+    /// Timer callbacks capture a weak_ptr to it; destroyed with the router and
+    /// replaced by reset(), so a timer pending from before finds it expired and
+    /// returns (declared last: released first).
     std::shared_ptr<char> alive_ = std::make_shared<char>(0);
 };
 

@@ -387,6 +387,11 @@ public:
         Ptr<MobilityModel> m = m_nodes.Get(i)->GetObject<MobilityModel>();
         Simulator::Schedule(Seconds(at), [m, where] { m->SetPosition(where); });
     }
+    /// At `at`, node `i` shuts down, crashes or starts (its protocol, IPv4
+    /// interfaces and radio; #92).
+    void Lifecycle(double at, uint32_t i, SwarmLifecycleOp op) {
+        SwarmLifecycleHelper().Schedule(Seconds(at), m_nodes.Get(i), op);
+    }
     /// True when node `i` holds pheromone for `destination` through any node.
     bool Knows(uint32_t i, uint32_t destination) const {
         for (uint32_t k = 0; k < m_nodes.GetN(); ++k) {
@@ -1419,6 +1424,167 @@ std::unique_ptr<Net> Diamond(uint32_t seed, bool observe = false,
     return n;
 }
 
+/// A relay goes down and starts again (#92): on the chain 0 - 1 - 2 with data
+/// both ways, node 1 goes down at 10 s and is back at 15 s.
+class NodeRestartTestCase : public TestCase {
+public:
+    explicit NodeRestartTestCase(SwarmLifecycleOp down)
+        : TestCase(std::string("lifecycle: a relay restarts after a ") +
+                   (down == SwarmLifecycleOp::Crash ? "crash" : "shutdown")),
+          m_down(down) {}
+
+private:
+    struct Result {
+        std::vector<std::string> trace;
+        uint32_t before = 0;  ///< data delivered by 10 s
+        uint32_t down = 0;    ///< by 15 s
+        uint32_t back0 = 0;   ///< delivered to node 0 from 15 s to 40 s
+        uint32_t back2 = 0;   ///< and to node 2
+        bool knewBefore = false;
+        bool knewDown = false;
+        bool knewAtStart = false;
+    };
+
+    Result RunOnce(uint32_t seed, bool restart) const {
+        Net net({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, seed);
+        net.Send(2.0, 0.25, 144, 0, net.Addr(2));
+        net.Send(2.1, 0.25, 144, 2, net.Addr(0));
+        Result r;
+        const auto delivered = [&net] { return net.received[0] + net.received[2]; };
+        const auto knows = [&net] { return net.Knows(1, 0) || net.Knows(1, 2); };
+        Simulator::Schedule(Seconds(9.999), [&] {
+            r.before = delivered();
+            r.knewBefore = knows();
+        });
+        if (restart) {
+            net.Lifecycle(10.0, 1, m_down);
+            net.Lifecycle(15.0, 1, SwarmLifecycleOp::Start);
+        }
+        Simulator::Schedule(Seconds(14.999), [&] {
+            r.down = delivered();
+            r.back0 = net.received[0];
+            r.back2 = net.received[2];
+            r.knewDown = knows();
+        });
+        // The same instant as the start, scheduled after it: before any frame.
+        Simulator::Schedule(Seconds(15.0), [&] { r.knewAtStart = knows(); });
+        net.Run(40.0);
+        r.back0 = net.received[0] - r.back0;
+        r.back2 = net.received[2] - r.back2;
+        r.trace = net.trace;
+        return r;
+    }
+
+    void DoRun() override {
+        const Result a = RunOnce(1, true);
+        NS_TEST_EXPECT_MSG_EQ(a.knewBefore, true, "the relay had routes");
+        NS_TEST_EXPECT_MSG_GT(a.before, 40u, "delivery before (64 sent)");
+        NS_TEST_EXPECT_MSG_EQ(a.knewDown, false, "a node that is down knows nothing");
+        NS_TEST_EXPECT_MSG_LT_OR_EQ(a.down - a.before, 1u,
+                                    "no delivery through a relay that is down (one may be in "
+                                    "flight)");
+        NS_TEST_EXPECT_MSG_EQ(a.knewAtStart, false, "no route survives the restart");
+        // 92 are sent each way after the restart; the ends find the relay again
+        // by hellos, or at the latest by seeds (one per 30 s).
+        NS_TEST_EXPECT_MSG_GT(a.back0, 30u, "delivery recovers from node 2 to node 0");
+        NS_TEST_EXPECT_MSG_GT(a.back2, 30u, "delivery recovers from node 0 to node 2");
+        for (const auto& line : a.trace) {
+            std::istringstream in(line);
+            int64_t ns = 0;
+            std::string node;
+            in >> ns >> node;
+            const bool decidedDown = node == "n1" && ns > 10'000'000'000 && ns < 15'000'000'000;
+            NS_TEST_EXPECT_MSG_EQ(decidedDown, false, "no decision while down: " << line);
+        }
+        NS_TEST_EXPECT_MSG_EQ((RunOnce(1, true).trace == a.trace), true,
+                              "same seed, same failure schedule: identical");
+        NS_TEST_EXPECT_MSG_EQ((RunOnce(1, false).trace != a.trace), true,
+                              "without the failure: another run");
+    }
+
+    SwarmLifecycleOp m_down;
+};
+
+/// Shut down before the simulation runs, started at 5 s (#92): nothing is sent
+/// before, and then one hello per period.
+class NodeStartsLateTestCase : public TestCase {
+public:
+    NodeStartsLateTestCase()
+        : TestCase("lifecycle: a node shut down before the run begins at its start") {}
+
+private:
+    void ControlTx(uint8_t, bool, uint32_t) {
+        ++(Simulator::Now() < Seconds(5.0) ? m_before : m_after);
+    }
+
+    void DoRun() override {
+        Net n({{0, 0, 0}}, 1);
+        n.Proto(0)->TraceConnectWithoutContext(
+            "ControlTx", MakeCallback(&NodeStartsLateTestCase::ControlTx, this));
+        n.Proto(0)->Shutdown();
+        Simulator::Schedule(Seconds(5.0), [&] { n.Proto(0)->Start(); });
+        n.Run(8.5);
+        NS_TEST_EXPECT_MSG_EQ(m_before, 0u, "a node that is down says nothing");
+        NS_TEST_EXPECT_MSG_EQ(m_after, 4u, "then a hello a second");
+    }
+
+    uint32_t m_before = 0;
+    uint32_t m_after = 0;
+};
+
+/// A trace takes the node down as its first held packet leaves (#92): none of
+/// the held packets leaves, and each is dropped once.
+class CrashInReleaseTestCase : public TestCase {
+public:
+    explicit CrashInReleaseTestCase(bool restart)
+        : TestCase(std::string("lifecycle: a crash") + (restart ? " and restart" : "") +
+                   " while held packets are released"),
+          m_restart(restart) {}
+
+private:
+    void Data(Ipv4Address, uint32_t, uint8_t action, Ipv4Address) {
+        if (m_crashed || action != static_cast<uint8_t>(swarm::core::RouteAction::Unicast)) return;
+        m_crashed = true;
+        m_proto->Crash();
+        if (m_restart) m_proto->Start();
+    }
+    void Forwarded(const Ipv4Header&, Ptr<const Packet>, uint32_t) { ++m_forwarded; }
+    void Dropped(const Ipv4Header& header, Ptr<const Packet>, Ipv4L3Protocol::DropReason, Ptr<Ipv4>,
+                 uint32_t) {
+        if (header.GetDestination() == m_destination)
+            ++m_dropped;  // not control that finds it down
+    }
+
+    void DoRun() override {
+        Net n({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, 1);
+        m_proto = n.Proto(0);
+        m_destination = n.Addr(2);
+        m_proto->TraceConnectWithoutContext("Data",
+                                            MakeCallback(&CrashInReleaseTestCase::Data, this));
+        n.L3(0)->TraceConnectWithoutContext("UnicastForward",
+                                            MakeCallback(&CrashInReleaseTestCase::Forwarded, this));
+        n.L3(0)->TraceConnectWithoutContext("Drop",
+                                            MakeCallback(&CrashInReleaseTestCase::Dropped, this));
+        n.Send(0.5, 0.0, 3, 0, n.Addr(2));
+        uint32_t held = 0;
+        Simulator::Schedule(Seconds(0.5001), [&] { held = m_proto->GetDeferredQueue()->Size(); });
+        n.Run(1.0);
+        NS_TEST_EXPECT_MSG_EQ(held, 3u, "three packets held");
+        NS_TEST_EXPECT_MSG_EQ(m_crashed, true, "the reply released them");
+        NS_TEST_EXPECT_MSG_EQ(m_forwarded, 0u, "none leaves a node that went down");
+        NS_TEST_EXPECT_MSG_EQ(m_dropped, 3u, "each is dropped once");
+        NS_TEST_EXPECT_MSG_EQ(m_proto->GetDeferredQueue()->Size(), 0u, "none is left held");
+        m_proto = nullptr;
+    }
+
+    bool m_restart;
+    bool m_crashed = false;
+    uint32_t m_forwarded = 0;
+    Ipv4Address m_destination;
+    uint32_t m_dropped = 0;
+    Ptr<ns3::termite::RoutingProtocol> m_proto;
+};
+
 class DeterminismTestCase : public TestCase {
 public:
     DeterminismTestCase()
@@ -1715,6 +1881,11 @@ public:
         AddTestCase(new ControlLookalikeTestCase, TestCase::Duration::QUICK);
         AddTestCase(new OverhearTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ObserverTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new NodeRestartTestCase(SwarmLifecycleOp::Crash), TestCase::Duration::QUICK);
+        AddTestCase(new NodeRestartTestCase(SwarmLifecycleOp::Shutdown), TestCase::Duration::QUICK);
+        AddTestCase(new NodeStartsLateTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new CrashInReleaseTestCase(false), TestCase::Duration::QUICK);
+        AddTestCase(new CrashInReleaseTestCase(true), TestCase::Duration::QUICK);
         AddTestCase(new DeterminismTestCase, TestCase::Duration::QUICK);
         AddTestCase(new AttributeDefaultsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new AttributeInvalidTestCase, TestCase::Duration::QUICK);
