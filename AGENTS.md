@@ -28,6 +28,7 @@ ns3/        contrib module `termite` (GPL-2.0-only), compiling core/ on swarm-co
   helper/termite-bench-arms.cc      the `termite` arm of ns3-tools' routing-compare (built only beside routing-bench)
   examples/termite-grid.cc          a fresh 4 x 4 grid that delivers (hello, seed, route discovery); the `determinism:` program
   test/termite-test-suite.cc        `test.py -s termite`: the core tests, header roundtrip and fuzz, the adapter on static topologies, determinism
+  test/termite-bench-test.*         the harness arm's report in the same suite (built only beside routing-bench; #347)
 docs/       fidelity sheet (dissertation section -> implementation), parameters with sources, the anchor-miss analysis; observer.md (what the core reports, how data headers are counted)
 .github/workflows/core.yml   core/ alone: strict warnings, tests, ASan + UBSan, clang-tidy (org .clang-tidy, findings as errors), clang-format (check `core`)
 .github/workflows/ns3.yml    ns3/ in ns3-dev on the swarm-core release in swarm-core.lock, with routing-bench at a release; canary on main

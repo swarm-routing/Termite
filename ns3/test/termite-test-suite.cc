@@ -28,6 +28,10 @@
 #include "test/termite-core-tests.h"
 #include "../model/termite-header.h"
 
+#ifdef TERMITE_ROUTING_BENCH
+#include "termite-bench-test.h"
+#endif
+
 #include "ns3/boolean.h"
 #include "ns3/double.h"
 #include "ns3/inet-socket-address.h"
@@ -1716,6 +1720,9 @@ public:
         AddTestCase(new OverhearTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ObserverTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DeterminismTestCase, TestCase::Duration::QUICK);
+#ifdef TERMITE_ROUTING_BENCH
+        AddTestCase(MakeTermiteBenchDropsTestCase(), TestCase::Duration::QUICK);
+#endif
         AddTestCase(new AttributeDefaultsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new AttributeInvalidTestCase, TestCase::Duration::QUICK);
         AddTestCase(new AttributeRunTestCase, TestCase::Duration::QUICK);
