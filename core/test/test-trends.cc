@@ -150,11 +150,11 @@ tb::Topology grid(int side) {
 /// can tell it that the relay has gone. After `wait` it sends 50 packets.
 constexpr Time kBreak = 20.0;
 struct Forgetting {
-    double atBreak = 0.0;   ///< the largest cell of the relay's row at node 0
+    double atBreak = 0.0;    ///< the largest cell of the relay's row at node 0
     bool decreasing = true;  ///< it only fell, second by second
-    Time forgotten = -1.0;  ///< seconds after the break until the row had gone
-    int viaDead = 0;        ///< of the 50 packets, how many went to the relay first
-    int delivered = 0;      ///< and how many arrived
+    Time forgotten = -1.0;   ///< seconds after the break until the row had gone
+    int viaDead = 0;         ///< of the 50 packets, how many went to the relay first
+    int delivered = 0;       ///< and how many arrived
 };
 Forgetting forget(std::uint64_t seed, Config config, bool linkMonitor, Time wait) {
     config.seedPeriod = 0.0;
@@ -220,8 +220,7 @@ void decayForgets(Checker& c) {
         c.check(f.delivered >= 45, "the other relay carries the flow (50 sent)");
         // The link monitor, where there is one, does not wait for decay.
         const Time told = forget(seed, cfg, true, 60.0).forgotten;
-        c.check(told >= 0.0 && told <= 0.5,
-                "a reported loss removes the row at once");
+        c.check(told >= 0.0 && told <= 0.5, "a reported loss removes the row at once");
         const Forgetting s = forget(seed, still, false, 60.0);
         c.check(s.forgotten < 0.0, "without decay the row stays");
         stillViaDead += s.viaDead;
