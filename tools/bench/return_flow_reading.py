@@ -22,6 +22,16 @@ counts do not add up to ##DROPID## `delivered`, or when the partition does not
 name every packet (`unseen` not 0). Any rejected or missing seed makes the
 verdict INCOMPLETE: nothing is scored on part of the seeds.
 
+AMENDMENT (2026-12-25, accepted by the maintainer on #334), made after the
+cells were collected and before any result was computed: 7 of the 240 rows, all
+on grid-rwp, differ by one packet because the two counts are taken differently.
+On grid-rwp, which is reported and not gated, a one-packet difference is kept
+and listed under the table when the row itself explains it: one short with
+hopsN = delivered and no duplicate (it arrived after the last sample), or one
+over with one duplicate arrival (hopsDup=1). On static-mesh, the gate, nothing
+changed: any difference is rejected. The gate, its threshold and the seeds are
+the pre-registered ones.
+
 Gate: static-mesh, termite, paired by seed, 95 % t intervals. With
 gain = forward PDR(return) - forward PDR(oneway), loss = 100 - forward PDR(oneway):
 
@@ -63,9 +73,21 @@ def load_tools(path):
     return bench_parse, stats_util
 
 
-def read_cell(text, bp, flows):
-    """({(arm, seed): (per-flow deliveries, offered)}, {(arm, seed): why rejected})."""
-    rx, good, bad = {}, {}, {}
+def explained(total, fields):
+    """Why the row itself explains a one-packet difference, or "" (the amendment)."""
+    delivered = int(fields["delivered"])
+    hops, dup = int(fields.get("hopsN", -1)), int(fields.get("hopsDup", -1))
+    if delivered - total == 1 and hops == delivered and dup == 0:
+        return "one arrival after the last sample"
+    if total - delivered == 1 and hops == total and dup == 1:
+        return "one duplicate arrival"
+    return ""
+
+
+def read_cell(text, bp, flows, gated=True):
+    """({(arm, seed): (per-flow deliveries, offered)}, {(arm, seed): why rejected},
+    {(arm, seed): the explained difference kept, never on a gated cell})."""
+    rx, good, bad, kept = {}, {}, {}, {}
     for line in text.splitlines():
         m = SERIES.match(line)
         if m:
@@ -80,13 +102,20 @@ def read_cell(text, bp, flows):
                 bad[key] = "no # series line"
             elif len(counts) != flows:
                 bad[key] = f"{len(counts)} flows, not {flows}"
-            elif sum(counts) != int(fields["delivered"]):
+            elif sum(counts) != int(fields["delivered"]) and (
+                gated or not explained(sum(counts), fields)
+            ):
                 bad[key] = f"flows add up to {sum(counts)}, delivered={fields['delivered']}"
             elif int(fields["unseen"]) != 0:
                 bad[key] = f"unseen={fields['unseen']}"
             else:
                 good[key] = (counts, sum(int(fields[k]) for k in FATES))
-    return good, bad
+                if sum(counts) != int(fields["delivered"]):
+                    kept[key] = (
+                        f"flows add up to {sum(counts)}, delivered={fields['delivered']}: "
+                        + explained(sum(counts), fields)
+                    )
+    return good, bad, kept
 
 
 def forward_pdr(oneway, ret, arm, seeds):
@@ -117,18 +146,27 @@ def show(w):
 
 def read(texts, seeds, bp, su):
     """The report's lines, from {(family, form): cell text}."""
-    out, cells, faults = [], {}, []
+    out, cells, faults, notes = [], {}, [], []
     for fam in FAMILIES:
         for form, flows in (("oneway", FLOWS), ("return", 2 * FLOWS)):
-            good, bad = read_cell(texts.get((fam, form), ""), bp, flows)
+            good, bad, kept = read_cell(
+                texts.get((fam, form), ""), bp, flows, gated=fam == "static-mesh"
+            )
+            notes += [f"  kept: {fam}-{form} {a} seed {s}: {w}" for (a, s), w in kept.items()]
             cells[fam, form] = good
             for arm in ARMS:
                 for s in seeds:
                     if (arm, s) not in good:
                         why = bad.get((arm, s), "no ##DROPID## line")
                         faults.append(f"{fam}-{form} {arm} seed {s}: {why}")
+    if notes:
+        notes.insert(0, "one-packet differences on grid-rwp, kept (the amendment):")
     if faults:
-        return [*faults, f"VERDICT INCOMPLETE: {len(faults)} (cell, arm, seed) missing or rejected"]
+        return [
+            *faults,
+            *notes,
+            f"VERDICT INCOMPLETE: {len(faults)} (cell, arm, seed) missing or rejected",
+        ]
     for fam in FAMILIES:
         one, ret = cells[fam, "oneway"], cells[fam, "return"]
         out.append(f"{fam}, n = {len(seeds)} seeds")
@@ -152,6 +190,7 @@ def read(texts, seeds, bp, su):
             for ref in ARMS[1:]:
                 d = interval([pdr("termite", s) - pdr(ref, s) for s in seeds], su)
                 out.append(f"  {form}, all flows: termite - {ref} {show(d)} (reported, not gated)")
+    out += notes
     gate = forward_pdr(
         cells["static-mesh", "oneway"], cells["static-mesh", "return"], "termite", seeds
     )
@@ -203,6 +242,31 @@ def self_test(bp, su):
         texts[key] = texts[key].replace(old, new)
         got = read(texts, seeds, bp, su)
         assert got[-1].startswith("VERDICT INCOMPLETE") and why in got[0], (why, got)
+    # The amendment: an explained one-packet difference is kept on grid-rwp only.
+    for fam, change, hops, ok in (
+        ("grid-rwp", +1, "hopsN={d} hopsDup=0", True),
+        ("grid-rwp", -1, "hopsN={t} hopsDup=1", True),
+        ("grid-rwp", +1, "hopsN={t} hopsDup=0", False),
+        ("grid-rwp", -1, "hopsN={d} hopsDup=0", False),
+        ("grid-rwp", +2, "hopsN={d} hopsDup=0", False),
+        ("static-mesh", +1, "hopsN={d} hopsDup=0", False),
+        ("static-mesh", -1, "hopsN={t} hopsDup=1", False),
+    ):
+        texts = synthetic(seeds, 50, 95)
+        line = next(x for x in texts[fam, "oneway"].splitlines() if "##DROPID## 1 termite" in x)
+        t = int(re.search(r"delivered=(\d+)", line).group(1))
+        new = line.replace(f"delivered={t}", f"delivered={t + change}")
+        texts[fam, "oneway"] = texts[fam, "oneway"].replace(
+            line, new + " " + hops.format(d=t + change, t=t)
+        )
+        got = read(texts, seeds, bp, su)
+        assert got[-1].startswith("VERDICT CONFIRMED" if ok else "VERDICT INCOMPLETE"), (fam, got)
+        assert any("  kept: " in x for x in got) == ok, (fam, change, hops, got)
+        if ok:  # an incomplete report still lists what was kept
+            del texts["static-mesh", "return"]
+            got = read(texts, seeds, bp, su)
+            assert got[-1].startswith("VERDICT INCOMPLETE"), got[-1]
+            assert any("  kept: " in x for x in got), got
     got = read(synthetic(range(1, 6), 50, 95), seeds, bp, su)
     assert got[-1].startswith("VERDICT INCOMPLETE") and "no ##DROPID## line" in got[0], got
     here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
