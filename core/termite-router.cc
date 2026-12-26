@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace termite::core {
@@ -55,7 +56,37 @@ Router::Router(NodeAddress self, const Config& config, swarm::core::IRng& rng,
       retainPerPeriod_(config.deterministicMath ? swarm::core::det::exp(-config.decayRate)
                                                 : std::exp(-config.decayRate)) {}
 
+Router::Entry::~Entry() {
+    if (router_.depth_ == 1) router_.applyLifecycle();
+    --router_.depth_;
+}
+
+void Router::applyLifecycle() {
+    // A loop: clearing the table reports to the observer, which may reset or
+    // start the router again.
+    while (resetPending_ || startPending_) {
+        if (std::exchange(resetPending_, false)) {
+            clear();
+        } else {
+            startPending_ = false;
+            begin();
+        }
+    }
+}
+
 void Router::start() {
+    const Entry entry(*this);
+    startPending_ = true;
+}
+
+void Router::reset() {
+    const Entry entry(*this);
+    resetPending_ = true;
+    startPending_ = false;  // one asked for before this reset is void
+}
+
+void Router::begin() {
+    if (started_) return;  // one chain of each timer
     started_ = true;
     scheduleDecay();
     // Without an output port nothing could carry a hello or a seed: no
@@ -66,7 +97,7 @@ void Router::start() {
     if (config_.seedPeriod > 0.0) scheduleSeed(rng_.uniform() * config_.seedPeriod);
 }
 
-void Router::reset() {
+void Router::clear() {
     // Every pending callback holds the old token, so none acts, whether or
     // not the scheduler can cancel; the cancellable ones leave its queue too.
     alive_ = std::make_shared<char>(0);
@@ -96,6 +127,7 @@ void Router::startHello() {
                                               [this, alive = std::weak_ptr<char>(alive_), run] {
                                                   if (alive.expired())
                                                       return;  // the router is gone
+                                                  const Entry entry(*this);
                                                   helloTick(run);
                                               });
 }
@@ -133,6 +165,7 @@ void Router::helloTick(std::uint64_t run) {
     helloTimer_ = timers_.scheduleCancellable(config_.helloPeriod,
                                               [this, alive = std::weak_ptr<char>(alive_), run] {
                                                   if (alive.expired()) return;
+                                                  const Entry entry(*this);
                                                   helloTick(run);
                                               });
 }
@@ -147,6 +180,7 @@ void Router::replyHello(NodeAddress to) {
     timers_.schedule(rng_.uniform() * config_.helloReplyJitter,
                      [this, alive = std::weak_ptr<char>(alive_), to] {
                          if (alive.expired() || !output_) return;
+                         const Entry entry(*this);
                          PacketHeader reply;
                          reply.type = PacketType::Hello;
                          reply.source = self_;
@@ -163,6 +197,7 @@ void Router::replyHello(NodeAddress to) {
 void Router::scheduleSeed(swarm::core::Time delay) {
     timers_.schedule(delay, [this, alive = std::weak_ptr<char>(alive_)] {
         if (alive.expired()) return;
+        const Entry entry(*this);
         seed();
         scheduleSeed(config_.seedPeriod);
     });
@@ -189,6 +224,7 @@ void Router::scheduleDecay() {
     if (!(config_.decayPeriod > 0.0)) return;
     timers_.schedule(config_.decayPeriod, [this, alive = std::weak_ptr<char>(alive_)] {
         if (alive.expired()) return;  // the router is gone
+        const Entry entry(*this);
         decay();
         scheduleDecay();
     });
@@ -203,6 +239,7 @@ bool Router::knows(NodeAddress destination) const {
 }
 
 Decision Router::originate(NodeAddress destination) {
+    const Entry entry(*this);
     droppedOnTtl_ = false;
     PacketHeader header;
     header.destination = destination;
@@ -220,6 +257,7 @@ Decision Router::originate(NodeAddress destination) {
 }
 
 Decision Router::onReceive(const PacketHeader& header) {
+    const Entry entry(*this);
     // A control packet is reported as received (its encoded size) once the
     // router is handed it; a data packet's header is data overhead.
     if (observer_ && header.type != PacketType::Data)
@@ -373,6 +411,7 @@ void Router::request(NodeAddress destination) {
     r.timeout = timers_.scheduleCancellable(
         config_.rreqTimeout, [this, alive = std::weak_ptr<char>(alive_), destination, generation] {
             if (alive.expired()) return;  // the router is gone
+            const Entry entry(*this);
             onRequestTimeout(destination, generation);
         });
     // Fidelity "ch. 4: RREQs per route request" (Table 4.1): independent walks.
@@ -381,6 +420,7 @@ void Router::request(NodeAddress destination) {
     // output port nothing could carry one either: no walk, no draw.
     if (neighbors_.empty() || !output_) return;
     for (std::size_t i = 0; i < config_.rreqsPerRequest; ++i) {
+        if (resetPending_) return;  // the last send took the node down
         PacketHeader rreq;
         rreq.type = PacketType::RouteRequest;
         rreq.source = self_;
@@ -402,6 +442,7 @@ void Router::releaseKnown() {
     for (const auto& [destination, request] : pending_)
         if (knows(destination)) known.push_back(destination);
     for (NodeAddress destination : known) {
+        if (resetPending_) return;  // the last release took the node down
         auto it = pending_.find(destination);
         const auto held = std::move(it->second.held);
         timers_.cancel(it->second.timeout);
@@ -535,6 +576,7 @@ bool Router::addColumn(NodeAddress destination) {
 }
 
 void Router::decay() {
+    const Entry entry(*this);
     const double floor = config_.pheromoneFloor;
     // One pass over the table (#42): it ages every cell and notes which rows
     // (neighbours) and columns (destinations) still hold one above the floor.
@@ -574,6 +616,7 @@ void Router::decay() {
 }
 
 void Router::onLinkLost(NodeAddress neighbor) {
+    const Entry entry(*this);
     // Fidelity "ch. 4: a neighbour lost by communications failure".
     if (neighbors_.erase(neighbor) != 0) eraseNeighborCells(neighbor);
     reportState();
@@ -581,6 +624,7 @@ void Router::onLinkLost(NodeAddress neighbor) {
 }
 
 Decision Router::onUndelivered(const PacketHeader& sent, NodeAddress arrival) {
+    const Entry entry(*this);
     // Fidelity "ch. 4: a packet whose next hop has gone may be resent"
     // ([R05] §4.3.4, p. 79). Only data this node sent: anything else has
     // nothing to resend.

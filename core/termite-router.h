@@ -191,6 +191,11 @@ public:
     /// drops the held packets itself. The configuration, the ports and the
     /// message-ID counter stay (fidelity "ch. 4: message IDs across a
     /// restart"). start() begins again, with fresh phases.
+    ///
+    /// The output port and the observer may call reset() and start() (a trace
+    /// that crashes or restarts the node): inside a call or a timer of this
+    /// router they take effect, in order, when it returns, so nothing is
+    /// cleared under a loop and no timer of the old life is left running.
     void reset();
 
     /// The local transport sends a data packet to `destination`. Unicast with
@@ -248,6 +253,24 @@ public:
 
 private:
     using Key = ForwardedList::Key;
+
+    /// Held by every call and timer that may reach the output port or the
+    /// observer; the outermost one applies the reset() and start() they asked
+    /// for as it ends.
+    class Entry {
+    public:
+        explicit Entry(Router& router) : router_(router) { ++router_.depth_; }
+        ~Entry();
+        Entry(const Entry&) = delete;
+        Entry& operator=(const Entry&) = delete;
+
+    private:
+        Router& router_;
+    };
+    void applyLifecycle();
+    /// What start() and reset() do, once no other call is running.
+    void begin();
+    void clear();
 
     /// A pending route request: the data held for its destination (each
     /// header with the link it arrived on) and its timeout.
@@ -331,6 +354,9 @@ private:
     bool droppedOnTtl_ = false;  // see droppedOnTtl()
     std::uint64_t nextGeneration_ = 0;
     bool started_ = false;        // start() ran
+    int depth_ = 0;               // the Entry objects alive
+    bool resetPending_ = false;   // reset() was called, not applied yet
+    bool startPending_ = false;   // start() was called (after it), not applied yet
     bool helloRunning_ = false;   // a run of hellos is scheduled (#201)
     std::uint64_t helloRun_ = 0;  // the current run's number; ticks of others do nothing
     swarm::core::TimerHandle helloTimer_ = swarm::core::kNoTimer;  // the run's pending tick

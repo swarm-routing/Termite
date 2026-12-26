@@ -150,14 +150,20 @@ private:
                  const std::vector<swarm::core::RouteDecision<core::PacketHeader>>& decisions);
     /// Carries out the core's decision on a data packet: `payload` is the
     /// IPv4 payload without a Termite header; `in` names the packet for the
-    /// Data trace when the decision carries no header.
-    void Carry(const swarm::core::RouteDecision<core::PacketHeader>& d,
+    /// Data trace when the decision carries no header; `life` is m_life from
+    /// before the core was asked.
+    void Carry(uint32_t life, const swarm::core::RouteDecision<core::PacketHeader>& d,
                const core::PacketHeader& in, Ptr<const Packet> payload, const Ipv4Header& header,
                int32_t iif, const UnicastForwardCallback& ucb, const LocalDeliverCallback& lcb,
                const ErrorCallback& ecb);
     /// Promiscuous receive handler: frames addressed to other nodes.
     void Overhear(Ptr<NetDevice> device, Ptr<const Packet> frame, uint16_t protocol,
                   const Address& from, const Address& to, NetDevice::PacketType type);
+
+    /// How often this node went down (#92). A trace or an error callback may
+    /// take it down while a packet is carried out: code that compares this
+    /// with the value it began with sends nothing for the life that ended.
+    uint32_t m_life = 0;
 
     /// The core::Config the attributes name (#100); built in DoInitialize.
     core::Config MakeConfig() const;
