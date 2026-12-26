@@ -475,7 +475,8 @@ void RoutingProtocol::Release(core::NodeAddress destination,
         Ptr<Packet> q = AddPacketHeader(payload, protocol, *d.message);
         Ipv4Header out = e.header;
         out.SetPayloadSize(q->GetSize());
-        GetDeferredQueue()->NoteForwarded(e);
+        // Counted as forwarded only when Forward will send it.
+        if (FitsMtu(q, out, next)) GetDeferredQueue()->NoteForwarded(e);
         Forward(q, out, next, e.ucb, e.ecb);
     }
 }
@@ -522,10 +523,12 @@ void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& h
     Ptr<Packet> q = AddPacketHeader(StripPacketHeader(p, protocol), protocol, *d.message);
     Ipv4Header out = header;
     out.SetPayloadSize(q->GetSize());
-    // ForwardData with the callback captured on the data path, not
+    // One above the MTU of the new link is lost with a log line only, as any
+    // resend that finds no neighbour: its MAC drop is already reported (#98).
+    // Forward with the callback captured on the data path, not
     // ResendData: the base's callback is set only once this node has
     // received control through the base's RouteInput (CodeRabbit on #253).
-    if (!m_dataUcb.IsNull()) ForwardData(q, out, next, m_dataUcb);
+    if (!m_dataUcb.IsNull()) Forward(q, out, next, m_dataUcb, ErrorCallback());
 }
 
 bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
@@ -576,7 +579,9 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
     // front of any other transport header).
     const uint8_t protocol = TransportOf(header);
     const auto h = ReadPacketHeader(p, protocol);
-    if (!h || h->destination != ToNodeAddress(dst)) {
+    // A later fragment without a data header is payload (ReadFrameHeader).
+    if (!h || h->destination != ToNodeAddress(dst) ||
+        (header.GetFragmentOffset() != 0 && h->type != core::PacketType::Data)) {
         NS_LOG_DEBUG("no valid Termite header on a data packet for " << dst);
         return false;
     }
@@ -586,18 +591,18 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
     return true;
 }
 
-uint32_t RoutingProtocol::SmallestMtu(std::optional<Ipv4Address> next) const {
+uint32_t RoutingProtocol::SmallestMtu() const {
     uint32_t mtu = std::numeric_limits<uint32_t>::max();
-    for (uint32_t i = 0; i < m_ip->GetNInterfaces(); ++i) {
-        if (!m_ip->IsUp(i)) continue;
-        bool counts = !next;
-        for (uint32_t a = 0; !counts && a < m_ip->GetNAddresses(i); ++a) {
-            const Ipv4InterfaceAddress own = m_ip->GetAddress(i, a);
-            counts = own.GetMask().IsMatch(own.GetLocal(), *next);
-        }
-        if (counts) mtu = std::min<uint32_t>(mtu, m_ip->GetMtu(i));
-    }
+    for (uint32_t i = 0; i < m_ip->GetNInterfaces(); ++i)
+        if (m_ip->IsUp(i)) mtu = std::min<uint32_t>(mtu, m_ip->GetMtu(i));
     return mtu;
+}
+
+bool RoutingProtocol::FitsMtu(Ptr<const Packet> p, const Ipv4Header& header,
+                              Ipv4Address next) const {
+    const int32_t out = ResolveNextHop(next).ifIdx;  // the interface ForwardData sends on
+    return out < 0 ||
+           p->GetSize() + header.GetSerializedSize() <= m_ip->GetMtu(static_cast<uint32_t>(out));
 }
 
 std::vector<std::pair<Ptr<const Packet>, Ipv4Header>>
@@ -627,7 +632,7 @@ void RoutingProtocol::Forward(Ptr<const Packet> p, const Ipv4Header& header, Ipv
     // IPv4 would cut a packet above this link's MTU into fragments of which
     // only the first has Termite's header. The source has made it fit its own
     // links, so only a relay with a smaller MTU gets here (#98).
-    if (p->GetSize() + header.GetSerializedSize() > SmallestMtu(next)) {
+    if (!FitsMtu(p, header, next)) {
         NS_LOG_WARN("packet of " << p->GetSize() << " bytes from " << header.GetSource() << " to "
                                  << header.GetDestination() << " is above the MTU towards " << next
                                  << ": dropped");

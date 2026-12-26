@@ -37,6 +37,8 @@
 #include "ns3/mobility-helper.h"
 #include "ns3/mobility-model.h"
 #include "ns3/packet-socket-address.h"
+#include "ns3/simple-channel.h"
+#include "ns3/simple-net-device.h"
 #include "ns3/simulator.h"
 #include "ns3/socket.h"
 #include "ns3/swarm-core-module.h"
@@ -201,7 +203,7 @@ private:
         const auto frame = [&](uint16_t fragmentOffset) {
             Ipv4Header ip;
             ip.SetSource(Ipv4Address("10.1.1.1"));
-            ip.SetDestination(Ipv4Address("10.1.1.4"));
+            ip.SetDestination(ToIpv4Address(h.destination));
             ip.SetProtocol(kUdp);
             ip.SetPayloadSize(static_cast<uint16_t>(datagram->GetSize()));
             ip.SetFragmentOffset(fragmentOffset);
@@ -228,6 +230,19 @@ private:
             const auto front = ns3::termite::ReadFrameHeader(later);
             NS_TEST_ASSERT_MSG_EQ(front.has_value(), true, "but at the front");
             NS_TEST_EXPECT_MSG_EQ((*front == h), true, "same header back");
+            // Payload that reads as a header is not one: another destination,
+            // or a control type, which would schedule a reply.
+            PacketHeader elsewhere = h;
+            elsewhere.destination = h.source;
+            PacketHeader hello = h;
+            hello.type = PacketType::Hello;
+            for (const PacketHeader& lookalike : {elsewhere, hello}) {
+                Ptr<Packet> p = Create<Packet>(16);
+                p->AddHeader(ns3::termite::TermiteHeader(lookalike));
+                p->AddHeader(ip);
+                NS_TEST_EXPECT_MSG_EQ(ns3::termite::ReadFrameHeader(p).has_value(), false,
+                                      "a lookalike in a later fragment is payload");
+            }
         }
         std::vector<uint8_t> bytes = Bytes(frame(0));
         // The longest IPv4 header (IHL 15): 40 bytes of options in front of UDP.
@@ -1484,8 +1499,15 @@ private:
         NS_TEST_EXPECT_MSG_EQ(ids[2245], 1u, "a datagram that fits is one packet");
         NS_TEST_EXPECT_MSG_EQ(ids[2246], 2u, "one byte more is two");
 
-        // A relay with a smaller MTU drops with a reason: nothing arrives, in
-        // part or whole, and its error callback says so.
+        RelayAboveMtu();
+        HeldAboveMtu();
+        SecondInterface();
+        ResendAboveMtu();
+    }
+
+    /// A relay with a smaller MTU drops with a reason: nothing arrives, in part
+    /// or whole, and its error callback says so.
+    void RelayAboveMtu() {
         Net net({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, 1);
         net.SetMtu(1, 1000);
         uint32_t drops = 0;
@@ -1497,6 +1519,85 @@ private:
                               "only what fits the relay's link arrives");
         NS_TEST_EXPECT_MSG_EQ(drops, 4u, "each one above it is dropped with an error");
     }
+
+    /// A held packet the link refuses is not counted as forwarded.
+    void HeldAboveMtu() {
+        Net n({{-200, 0, 0}, {0, 0, 0}, {200, 0, 0}, {0, 2000, 0}}, 1);
+        n.Lay(0.1, 0, 1, Trail(n, 0, 0, 1, kTrailId, 32));
+        n.Lay(0.2, 2, 1, Trail(n, 2, 2, 1, kTrailId + 1, 32));
+        n.Lay(0.5, 0, 1, {PacketType::Data, n.Core(0), n.Core(3), n.Core(0), n.Core(1), 77, 31});
+        uint32_t held = 0;
+        // Between a RREQ (20 + 8 + 23 bytes) and the held packet (8 more).
+        Simulator::Schedule(Seconds(0.9), [&] {
+            held = n.Proto(1)->GetDeferredQueue()->Size();
+            n.SetMtu(1, 55);
+        });
+        uint32_t drops = 0;
+        n.L3(1)->TraceConnectWithoutContext("Drop", MakeBoundCallback(&CountRouteErrors, &drops));
+        n.Lay(1.0, 0, 1, {PacketType::Data, n.Core(3), n.Core(1), n.Core(0), n.Core(1), 99, 30});
+        n.Run(1.5);
+        uint64_t forwarded = 0;
+        for (const auto& c : n.Proto(1)->GetDeferredQueue()->Stats().byClass)
+            forwarded += c.forwarded;
+        NS_TEST_EXPECT_MSG_EQ(held, 1u, "held");
+        NS_TEST_EXPECT_MSG_EQ(drops, 1u, "released and refused by the link");
+        NS_TEST_EXPECT_MSG_EQ(forwarded, 0u, "and not counted as forwarded");
+    }
+
+    /// The MTU is that of the interface used: a second one on the subnet, with
+    /// a smaller MTU, refuses nothing.
+    void SecondInterface() {
+        Net n({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, 1);
+        Ptr<SimpleNetDevice> other = CreateObject<SimpleNetDevice>();
+        other->SetAddress(Mac48Address::Allocate());
+        other->SetChannel(CreateObject<SimpleChannel>());
+        n.L3(1)->GetObject<Node>()->AddDevice(other);
+        const uint32_t iface = n.L3(1)->AddInterface(other);
+        n.L3(1)->AddAddress(iface, Ipv4InterfaceAddress("10.1.1.200", "255.255.255.0"));
+        n.L3(1)->SetUp(iface);
+        other->SetMtu(500);
+        n.Send(2.0, 0.5, 4, 0, n.Addr(2), 900);
+        n.Run(6.0);
+        NS_TEST_EXPECT_MSG_EQ(n.received[2], 4u, "relayed on the radio, whose MTU they fit");
+    }
+
+    /// The link shrinks as a packet is decided again after a MAC loss: IPv4
+    /// must not cut the resend.
+    void ResendAboveMtu() {
+        Net n({{0, 0, 0}, {150, 100, 0}, {150, -100, 0}, {300, 0, 0}}, 1);
+        m_net = &n;
+        m_firstHop.clear();
+        m_resends = 0;
+        n.Proto(0)->TraceConnectWithoutContext("Data",
+                                               MakeCallback(&FragmentTestCase::Decided, this));
+        uint32_t cut = 0;
+        n.L3(0)->TraceConnectWithoutContext("Tx", MakeBoundCallback(&CountFragments, &cut));
+        n.Send(1.0, 0.1, 40, 0, n.Addr(3), 900);
+        n.Send(1.05, 0.1, 40, 3, n.Addr(0));
+        n.Move(3.0, 1, {150, 5000, 0});
+        n.Move(3.0, 2, {150, 5000, 0});
+        n.Move(3.5, 2, {150, -100, 0});
+        n.Run(6.0);
+        m_net = nullptr;
+        NS_TEST_EXPECT_MSG_GT(m_resends, 0u, "a packet was decided again");
+        NS_TEST_EXPECT_MSG_EQ(cut, 0u, "and not cut by IPv4");
+    }
+    void Decided(Ipv4Address source, uint32_t id, uint8_t action, Ipv4Address next) {
+        if (action != static_cast<uint8_t>(RouteAction::Unicast)) return;
+        const auto [it, first] = m_firstHop.emplace(std::make_pair(source, id), next);
+        if (first || it->second == next) return;
+        ++m_resends;
+        m_net->SetMtu(0, 500);
+        Simulator::Schedule(MicroSeconds(1), [net = m_net] { net->SetMtu(0, 2296); });
+    }
+    static void CountFragments(uint32_t* count, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t) {
+        Ipv4Header ip;
+        p->PeekHeader(ip);
+        if (ip.GetFragmentOffset() != 0) ++*count;
+    }
+    Net* m_net = nullptr;
+    std::map<std::pair<Ipv4Address, uint32_t>, Ipv4Address> m_firstHop;
+    uint32_t m_resends = 0;
 
     static void CountRouteErrors(uint32_t* count, const Ipv4Header&, Ptr<const Packet>,
                                  Ipv4L3Protocol::DropReason reason, Ptr<Ipv4>, uint32_t) {

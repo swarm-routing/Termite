@@ -39,7 +39,8 @@
 //    fragment, at the front of the IPv4 payload in the others. The destination
 //    takes each header off and IPv4 reassembles the datagram. A relay whose
 //    link has a smaller MTU than the source's drops the packet through its
-//    error callback (ERROR_MSGSIZE).
+//    error callback (ERROR_MSGSIZE); a resend above the new link's MTU is lost
+//    with a log line, its MAC drop being reported already.
 //  - control packets (RREQ, RREP, #200; hello, seed, #201): the core's header
 //    alone, as the UDP payload of swarm-core's control sockets on
 //    kTermitePort. A hello is a one-hop broadcast (BroadcastControl); every
@@ -165,9 +166,11 @@ private:
                const core::PacketHeader& in, Ptr<const Packet> payload, const Ipv4Header& header,
                int32_t iif, const UnicastForwardCallback& ucb, const LocalDeliverCallback& lcb,
                const ErrorCallback& ecb);
-    /// The smallest MTU of this node's interfaces that are up; with `next`, of
-    /// those on its subnet.
-    uint32_t SmallestMtu(std::optional<Ipv4Address> next = std::nullopt) const;
+    /// The smallest MTU of this node's interfaces that are up.
+    uint32_t SmallestMtu() const;
+    /// True when `p` with `header` fits the MTU of the interface ForwardData
+    /// sends it to `next` on.
+    bool FitsMtu(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address next) const;
     /// `payload` and `header` as they are when they fit the MTU with Termite's
     /// header on, else cut into IPv4 fragments that do (#98).
     std::vector<std::pair<Ptr<const Packet>, Ipv4Header>> Fragments(Ptr<const Packet> payload,

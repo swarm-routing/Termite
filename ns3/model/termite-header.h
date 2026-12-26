@@ -87,7 +87,8 @@ std::optional<core::PacketHeader> ReadPacketHeader(std::span<const uint8_t> payl
 /// The header of a whole IPv4 frame, its IPv4 header first: what the
 /// promiscuous handler reads on every frame it hears, so without a packet
 /// copy or an allocation (#42). nullopt too for bytes that are not an IPv4
-/// header.
+/// header, and for a later fragment whose bytes are not a data header for the
+/// frame's own destination.
 std::optional<core::PacketHeader> ReadFrameHeader(Ptr<const Packet> frame);
 
 /// A copy of `payload` (an IPv4 payload of `protocol`: transport header and

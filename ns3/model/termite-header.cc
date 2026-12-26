@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "termite-header.h"
 
+#include "ns3/swarm-ns3-ports.h"
 #include "ns3/swarm-wire-buffer.h"
 #include "ns3/udp-header.h"
 
@@ -111,8 +112,15 @@ std::optional<core::PacketHeader> ReadFrameHeader(Ptr<const Packet> frame) {
     if (ipv4 < kMinIpv4 || n < ipv4) return std::nullopt;
     // As TransportOf: the fragment offset is the low 13 bits of bytes 6 and 7.
     const bool first = (buffer[6] & 0x1FU) == 0 && buffer[7] == 0;
-    return ReadPacketHeader(std::span<const uint8_t>(buffer.data() + ipv4, n - ipv4),
-                            first ? buffer[9] : uint8_t{0});
+    const auto h = ReadPacketHeader(std::span<const uint8_t>(buffer.data() + ipv4, n - ipv4),
+                                    first ? buffer[9] : uint8_t{0});
+    // A later fragment has no ports to tell what it carries: Termite's is data
+    // for the packet's own destination, anything else is payload.
+    if (h && !first &&
+        (h->type != core::PacketType::Data ||
+         h->destination != ToNodeAddress(Ipv4Address::Deserialize(buffer.data() + 16))))
+        return std::nullopt;
+    return h;
 }
 
 Ptr<Packet> AddPacketHeader(Ptr<const Packet> payload, uint8_t protocol,
