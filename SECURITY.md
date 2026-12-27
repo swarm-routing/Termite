@@ -38,8 +38,10 @@ fuzz tests in `core/test/test-packet-codec.cc`, the control-packet fuzz in
   names the node itself as its previous hop, no previous hop or source, or no
   destination where its type needs one deposits nothing. Any other that is no
   duplicate deposits pheromone toward its claimed source, through its claimed
-  previous hop. The duplicate and deposit records stop a copy only while they
-  hold its message ID; they are not a replay defence.
+  previous hop. The duplicate list drops a copy of a packet this node has
+  forwarded; the deposit record stops a second deposit, not a second delivery,
+  so a repeated data packet addressed to this node is delivered again. Both
+  work only while they hold the message ID, and neither is a replay defence.
 
 Both follow from the published protocol. Secure variants are planned work
 (swarm-routing/.github#272), not a property of any release.
