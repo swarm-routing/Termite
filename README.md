@@ -17,7 +17,7 @@ It is for researchers who compare ad-hoc routing protocols, and for anyone who w
 
 ## Status
 
-- **Released:** v0.2.0 (2026-12-23), the first release to clear the org's three gates: the [fidelity sheet](docs/fidelity.md), the delivery smoke on every pull request, and the anchor, which reproduces the dissertation's speed trend (§4.4) at a scaled field, under Amendment 1 of its pre-registration ([verdict](https://github.com/swarm-routing/Termite/issues/5#issuecomment-7540105464), [docs/fidelity.md](docs/fidelity.md) "Anchor of record"). v0.1.0 came before the gates: no number from it counts as a benchmark result.
+- **Released:** v0.2.0 (2026-12-23), the first release to clear the org's three gates: the [fidelity sheet](docs/fidelity.md), the delivery smoke on every pull request, and the anchor, §4.4's speed scenario at a scaled field, which passed both gates of Amendment 1 of its pre-registration: from the lowest to the highest speed, delivery falls by 19.92 percentage points, and the path length of delivered data rises by 0.764 hops relative to AODV's on the same seeds. Termite's own path length does not rise with speed, as the dissertation's does ([verdict](https://github.com/swarm-routing/Termite/issues/5#issuecomment-7540105464), [docs/fidelity.md](docs/fidelity.md) "Anchor of record"). v0.1.0 came before the gates: no number from it counts as a benchmark result.
 - **Works:** the ch. 4 data path, route requests and replies, hello, seed, and the resend of a packet whose next hop failed; on `main` since v0.2.0, node shutdown, crash and restart, and datagrams above the MTU.
 - **Known cost:** Termite needs traffic in both directions. Only packets from a destination refresh the trail towards it, so one-way flows lose about half their packets even when no node moves: 53.44 % delivered on `static-mesh` against AODV's 94.64 % (v0.2.0, 20 seeds, swarm-routing/benchmarks#243). With a return flow added to each pair, the same flows deliver 98.72 %. The cause and the split of the losses: [docs/fidelity.md](docs/fidelity.md#delivery-cost-under-one-way-traffic).
 - **Not yet:** the wire format and the `core/` API are not frozen; that is v1.0.0.
@@ -67,9 +67,9 @@ sequenceDiagram
     A->>S: refreshes the trail to D
 ```
 
-Each node keeps a table of pheromone per neighbour and destination. Every packet it receives or overhears from source *s* through neighbour *r* adds pheromone for "*s* through *r*" (eq. 4.1), and every second all pheromone decays by a constant factor (eq. 4.2). So traffic lays and refreshes the trail back to its own source, and trails nobody uses fade.
+Each node keeps a table of pheromone per neighbour and destination. The first copy of a packet it receives or overhears from source *s* through neighbour *r* adds pheromone for "*s* through *r*" (eq. 4.1); later copies add none. And every second all pheromone decays by a constant factor (eq. 4.2). So traffic lays and refreshes the trail back to its own source, and trails nobody uses fade.
 
-A packet's next hop is drawn at random, in proportion to the pheromone each neighbour holds for its destination, never back to the neighbour it came from (eq. 4.3). Several paths carry traffic at once, the stronger ones more of it.
+A packet's next hop is drawn at random, never back to the neighbour it came from (eq. 4.3). A neighbour's weight is (pheromone for the destination + `Threshold`) ^ `Sensitivity`: with the defaults, 0 and 2, twice the pheromone is four times the weight. Several paths carry traffic at once, the stronger ones more of it.
 
 Control packets only fill gaps: a node with an empty table sends hellos, every node sends a seed that walks 4 hops every 30 s, and data for an unknown destination is held while two route requests walk the network. In full: [docs/architecture.md](docs/architecture.md).
 
@@ -82,8 +82,13 @@ Every field of `core::Config` is an ns-3 attribute. The ones a first user change
 - `DataTtl` (default `32` hops): how far a data packet may travel.
 - `SeedPeriod` (default `30` s): how often a node advertises itself; `0` sends no seeds.
 
+Any program that calls `CommandLine::Parse` takes them as arguments. The quick start's grid with a stronger preference for the best trail, from the same directory:
+
 ```bash
---ns3::termite::RoutingProtocol::Sensitivity=10   # to a program that calls CommandLine::Parse
+docker run --rm -v "$PWD:/src/termite:ro" -v "$PWD/../swarm-adapter-ns3:/src/swarm-adapter-ns3:ro" \
+    ghcr.io/swarm-routing/ns3-dev:latest-debug \
+    ns3-build-contrib --run "termite-grid --seed=1 --ns3::termite::RoutingProtocol::Sensitivity=10" \
+    swarm-core=/src/swarm-adapter-ns3 termite=/src/termite/ns3
 ```
 
 Every parameter, its default, unit, range and source: [docs/configuration.md](docs/configuration.md).
