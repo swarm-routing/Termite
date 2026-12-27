@@ -1500,6 +1500,7 @@ private:
         NS_TEST_EXPECT_MSG_EQ(ids[2246], 2u, "one byte more is two");
 
         RelayAboveMtu();
+        HoldAllOrNone();
         HeldAboveMtu();
         SecondInterface();
         ResendAboveMtu();
@@ -1542,6 +1543,36 @@ private:
         NS_TEST_EXPECT_MSG_EQ(held, 1u, "held");
         NS_TEST_EXPECT_MSG_EQ(drops, 1u, "released and refused by the link");
         NS_TEST_EXPECT_MSG_EQ(forwarded, 0u, "and not counted as forwarded");
+    }
+
+    /// A datagram whose fragments do not all fit in the hold is dropped whole
+    /// (#353): two packets are held, with room for one more, when a datagram
+    /// of two fragments comes.
+    void HoldAllOrNone() {
+        Net n({{-200, 0, 0}, {0, 0, 0}, {200, 0, 0}, {0, 2000, 0}}, 1, "10.1.1.0", "0.0.0.1", false,
+              [](TermiteHelper& h) { h.Set("HeldCapacity", UintegerValue(3)); });
+        n.Lay(0.1, 0, 1, Trail(n, 0, 0, 1, kTrailId, 32));
+        n.Send(0.5, 0.05, 2, 1, n.Addr(3));
+        n.Send(0.7, 0.05, 1, 1, n.Addr(3), 3000);
+        uint32_t held = 0;
+        Simulator::Schedule(Seconds(0.9), [&] { held = n.Proto(1)->GetDeferredQueue()->Size(); });
+        std::pair<uint32_t, uint32_t> sent;  // whole packets, fragments
+        n.L3(1)->TraceConnectWithoutContext("Tx", MakeBoundCallback(&CountDataFor, &sent));
+        // 3 becomes known at 1, through 0: what is held leaves.
+        n.Lay(1.0, 0, 1, {PacketType::Data, n.Core(3), n.Core(1), n.Core(0), n.Core(1), 99, 30});
+        n.Run(1.5);
+        NS_TEST_EXPECT_MSG_EQ(held, 2u, "no fragment is held");
+        NS_TEST_EXPECT_MSG_EQ(sent.first, 2u, "the packets held before leave");
+        NS_TEST_EXPECT_MSG_EQ(sent.second, 0u, "and no fragment");
+    }
+    /// Counts what node 1 sends to 10.1.1.4 on its radio (interface 0 is the
+    /// loopback): whole packets and fragments.
+    static void CountDataFor(std::pair<uint32_t, uint32_t>* sent, Ptr<const Packet> p, Ptr<Ipv4>,
+                             uint32_t iface) {
+        Ipv4Header ip;
+        p->PeekHeader(ip);
+        if (iface == 0 || ip.GetDestination() != Ipv4Address("10.1.1.4")) return;
+        ++(ip.GetFragmentOffset() != 0 || !ip.IsLastFragment() ? sent->second : sent->first);
     }
 
     /// The MTU is that of the interface used: a second one on the subnet, with

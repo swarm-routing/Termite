@@ -566,7 +566,16 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         Ipv4Header own = header;
         own.SetTtl(header.GetTtl() + 1);
         const uint32_t life = m_life;
-        for (const auto& [piece, h] : Fragments(p, own)) {
+        const auto pieces = Fragments(p, own);
+        // Fidelity "ch. 4: a datagram above the MTU" (#353): fragments that
+        // would not all find room in the hold are dropped as one datagram.
+        if (pieces.size() > 1 && !m_router->knows(ToNodeAddress(dst)) &&
+            m_router->held() + pieces.size() > m_heldCapacity) {
+            NS_LOG_DEBUG("no room to hold the " << pieces.size() << " fragments for " << dst);
+            if (!ecb.IsNull()) ecb(p, own, Socket::ERROR_NOROUTETOHOST);
+            return true;
+        }
+        for (const auto& [piece, h] : pieces) {
             // A fragment that took the node down takes the rest with it.
             const auto d =
                 life == m_life ? m_router->originate(ToNodeAddress(dst)) : Decision::drop();
