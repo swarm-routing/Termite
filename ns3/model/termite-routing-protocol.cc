@@ -18,6 +18,7 @@
 #include "ns3/udp-header.h"
 #include "ns3/uinteger.h"
 
+#include <algorithm>
 #include <deque>
 #include <limits>
 #include <map>
@@ -347,7 +348,8 @@ void RoutingProtocol::DoInitialize() {
     m_output = std::make_unique<Output>(*this);
     m_router->setObserver(&Observer());
     m_router->setOutput(m_output.get());
-    m_router->start();
+    // Shut down before the simulation started: Start() begins (#92).
+    if (!IsDown()) m_router->start();
     // Promiscuous reception ([R05] §4.2.2): frames addressed to other nodes,
     // on every device but the loopback.
     if (Ptr<Node> node = GetObject<Node>()) {
@@ -361,11 +363,17 @@ void RoutingProtocol::DoInitialize() {
     SwarmRoutingBase::DoInitialize();
 }
 
+void RoutingProtocol::SetIpv4(Ptr<Ipv4> ipv4) {
+    m_ip = ipv4;
+    SwarmRoutingBase::SetIpv4(ipv4);
+}
+
 void RoutingProtocol::DoDispose() {
     // The base cancels the core's pending timers first; then the router goes.
     SwarmRoutingBase::DoDispose();
     m_router.reset();
     m_output.reset();
+    m_ip = nullptr;
 }
 
 double RoutingProtocol::Pheromone(Ipv4Address destination, Ipv4Address neighbor) const {
@@ -422,8 +430,14 @@ void RoutingProtocol::Release(core::NodeAddress destination,
     for (const Decision& d : decisions) {
         if (d.message) byKey[core::keyOf(*d.message)].push_back(&d);
     }
+    const uint32_t life = m_life;
+    const auto lose = [](const DeferredPacket& e, Ptr<const Packet> payload) {
+        Ipv4Header out = e.header;
+        out.SetPayloadSize(payload->GetSize());
+        if (!e.ecb.IsNull()) e.ecb(payload, out, Socket::ERROR_NOROUTETOHOST);
+    };
     for (DeferredPacket& e : GetDeferredQueue()->Release(ToIpv4Address(destination))) {
-        const uint8_t protocol = e.header.GetProtocol();
+        const uint8_t protocol = TransportOf(e.header);
         const auto held = ReadPacketHeader(e.packet, protocol);
         const Decision* decision = nullptr;
         if (held) {
@@ -434,7 +448,12 @@ void RoutingProtocol::Release(core::NodeAddress destination,
             }
         }
         const Ptr<Packet> payload = held ? StripPacketHeader(e.packet, protocol) : e.packet->Copy();
-        Ipv4Header out = e.header;
+        // A trace or an error callback of an earlier packet took the node
+        // down: the rest are lost with it, as the base loses what it holds.
+        if (life != m_life) {
+            lose(e, payload);
+            continue;
+        }
         if (!decision || decision->action != RouteAction::Unicast) {
             // Dropped by the core (TTL, a dead end), or a packet it no
             // longer holds: dropped through its error callback.
@@ -442,19 +461,39 @@ void RoutingProtocol::Release(core::NodeAddress destination,
                 m_dataTrace(ToIpv4Address(held->source), held->messageId,
                             static_cast<uint8_t>(RouteAction::Drop), Ipv4Address());
             }
-            out.SetPayloadSize(payload->GetSize());
-            if (!e.ecb.IsNull()) e.ecb(payload, out, Socket::ERROR_NOROUTETOHOST);
+            lose(e, payload);
             continue;
         }
         const Decision& d = *decision;
         const Ipv4Address next = ToIpv4Address(d.nextHop);
         m_dataTrace(ToIpv4Address(held->source), held->messageId,
                     static_cast<uint8_t>(RouteAction::Unicast), next);
+        if (life != m_life) {
+            lose(e, payload);
+            continue;
+        }
         Ptr<Packet> q = AddPacketHeader(payload, protocol, *d.message);
+        Ipv4Header out = e.header;
         out.SetPayloadSize(q->GetSize());
-        GetDeferredQueue()->NoteForwarded(e);
-        ForwardData(q, out, next, e.ucb);
+        // Counted as forwarded only when Forward will send it.
+        if (FitsMtu(q, out, next)) GetDeferredQueue()->NoteForwarded(e);
+        Forward(q, out, next, e.ucb, e.ecb);
     }
+}
+
+void RoutingProtocol::DoNodeShutdown() {
+    // Fidelity "ch. 4: a node leaves or restarts": no leaving control.
+    ++m_life;
+    if (m_router) m_router->reset();
+}
+
+void RoutingProtocol::DoNodeCrash() {
+    ++m_life;
+    if (m_router) m_router->reset();
+}
+
+void RoutingProtocol::DoNodeStart() {
+    if (m_router) m_router->start();
 }
 
 void RoutingProtocol::OnLinkFailure(Ipv4Address neighbor) {
@@ -467,10 +506,12 @@ void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& h
     // ([R05] §4.3.4; #202). OnLinkFailure has removed the row already; the
     // core's header on the packet names the next hop it left for.
     if (!m_router) return;
-    const uint8_t protocol = header.GetProtocol();
+    const uint8_t protocol = TransportOf(header);
     const auto sent = ReadPacketHeader(p, protocol);
     if (!sent) return;
+    const uint32_t life = m_life;
     const Decision d = m_router->onUndelivered(*sent, ToNodeAddress(prev));
+    if (life != m_life) return;  // a trace took the node down: lost with it
     const Ipv4Address next =
         d.action == RouteAction::Unicast ? ToIpv4Address(d.nextHop) : Ipv4Address();
     m_dataTrace(ToIpv4Address(sent->source), sent->messageId, static_cast<uint8_t>(d.action), next);
@@ -478,13 +519,16 @@ void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& h
     if (d.action == RouteAction::Drop && m_router->droppedOnTtl())
         m_ttlDropTrace(header, StripPacketHeader(p, protocol));
     if (d.action != RouteAction::Unicast || !d.message) return;  // lost, as before #202
+    if (life != m_life) return;
     Ptr<Packet> q = AddPacketHeader(StripPacketHeader(p, protocol), protocol, *d.message);
     Ipv4Header out = header;
     out.SetPayloadSize(q->GetSize());
-    // ForwardData with the callback captured on the data path, not
+    // One above the MTU of the new link is lost with a log line only, as any
+    // resend that finds no neighbour: its MAC drop is already reported (#98).
+    // Forward with the callback captured on the data path, not
     // ResendData: the base's callback is set only once this node has
     // received control through the base's RouteInput (CodeRabbit on #253).
-    if (!m_dataUcb.IsNull()) ForwardData(q, out, next, m_dataUcb);
+    if (!m_dataUcb.IsNull()) Forward(q, out, next, m_dataUcb, ErrorCallback());
 }
 
 bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
@@ -492,9 +536,8 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
                                  const MulticastForwardCallback& mcb,
                                  const LocalDeliverCallback& lcb, const ErrorCallback& ecb) {
     const Ipv4Address dst = header.GetDestination();
-    Ptr<Ipv4> ipv4 = idev ? idev->GetNode()->GetObject<Ipv4>() : nullptr;
     bool control = false;
-    if (header.GetProtocol() == kUdpProtocol) {
+    if (TransportOf(header) == kUdpProtocol) {
         UdpHeader udp;
         // A control packet leaves a control socket bound to kTermitePort, so
         // both its ports are kTermitePort. A data packet keeps its own UDP
@@ -503,16 +546,18 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         control = p->PeekHeader(udp) && udp.GetSourcePort() == kTermitePort &&
                   udp.GetDestinationPort() == kTermitePort;
     }
-    // Control packets, broadcast and multicast are the base's.
-    if (!m_router || !ipv4 || control || dst.IsBroadcast() || dst.IsMulticast()) {
+    // Control packets, broadcast and multicast are the base's; so is a node
+    // that is down, for which it refuses every packet (#92).
+    if (IsDown() || !m_router || !m_ip || !idev || control || dst.IsBroadcast() ||
+        dst.IsMulticast()) {
         return SwarmRoutingBase::RouteInput(p, header, idev, ucb, mcb, lcb, ecb);
     }
-    const int32_t iif = ipv4->GetInterfaceForDevice(idev);
+    const int32_t iif = m_ip->GetInterfaceForDevice(idev);
     // The forwarding callback for resends (#202): the base keeps its own only
     // from its RouteInput, which Termite's data never passes through.
     if (!ucb.IsNull()) m_dataUcb = ucb;
     if (DynamicCast<const LoopbackNetDevice>(idev)) {
-        if (ipv4->IsDestinationAddress(dst, iif)) {
+        if (m_ip->IsDestinationAddress(dst, iif)) {
             return SwarmRoutingBase::RouteInput(p, header, idev, ucb, mcb, lcb, ecb);
         }
         // This node's own data, sent here by RouteOutput. It leaves through
@@ -520,39 +565,107 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         // carried: add it back (as SwarmRoutingBase does for its loopback).
         Ipv4Header own = header;
         own.SetTtl(header.GetTtl() + 1);
-        const auto d = m_router->originate(ToNodeAddress(dst));
-        const core::PacketHeader in{core::PacketType::Data, ToNodeAddress(MainAddress())};
-        Carry(d, d.message ? *d.message : in, p, own, iif, ucb, lcb, ecb);
+        const uint32_t life = m_life;
+        for (const auto& [piece, h] : Fragments(p, own)) {
+            // A fragment that took the node down takes the rest with it.
+            const auto d =
+                life == m_life ? m_router->originate(ToNodeAddress(dst)) : Decision::drop();
+            const core::PacketHeader in{core::PacketType::Data, ToNodeAddress(MainAddress())};
+            Carry(life, d, d.message ? *d.message : in, piece, h, iif, ucb, lcb, ecb);
+        }
         return true;
     }
     // From a neighbour: the Termite header rides after the UDP header (in
     // front of any other transport header).
-    const uint8_t protocol = header.GetProtocol();
+    const uint8_t protocol = TransportOf(header);
     const auto h = ReadPacketHeader(p, protocol);
-    if (!h || h->destination != ToNodeAddress(dst)) {
+    // A later fragment without a data header is payload (ReadFrameHeader).
+    if (!h || h->destination != ToNodeAddress(dst) ||
+        (header.GetFragmentOffset() != 0 && h->type != core::PacketType::Data)) {
         NS_LOG_DEBUG("no valid Termite header on a data packet for " << dst);
         return false;
     }
-    Carry(m_router->onReceive(*h), *h, StripPacketHeader(p, protocol), header, iif, ucb, lcb, ecb);
+    const uint32_t life = m_life;
+    const Decision d = m_router->onReceive(*h);
+    Carry(life, d, *h, StripPacketHeader(p, protocol), header, iif, ucb, lcb, ecb);
     return true;
 }
 
-void RoutingProtocol::Carry(const swarm::core::RouteDecision<core::PacketHeader>& d,
+uint32_t RoutingProtocol::SmallestMtu() const {
+    uint32_t mtu = std::numeric_limits<uint32_t>::max();
+    for (uint32_t i = 0; i < m_ip->GetNInterfaces(); ++i)
+        if (m_ip->IsUp(i)) mtu = std::min<uint32_t>(mtu, m_ip->GetMtu(i));
+    return mtu;
+}
+
+bool RoutingProtocol::FitsMtu(Ptr<const Packet> p, const Ipv4Header& header,
+                              Ipv4Address next) const {
+    const int32_t out = ResolveNextHop(next).ifIdx;  // the interface ForwardData sends on
+    return out < 0 ||
+           p->GetSize() + header.GetSerializedSize() <= m_ip->GetMtu(static_cast<uint32_t>(out));
+}
+
+std::vector<std::pair<Ptr<const Packet>, Ipv4Header>>
+RoutingProtocol::Fragments(Ptr<const Packet> payload, const Ipv4Header& header) const {
+    // Fidelity "ch. 4: a datagram above the MTU" (#98). Which interface each
+    // fragment leaves on is decided per fragment, so it must fit them all.
+    const uint32_t overhead =
+        header.GetSerializedSize() + static_cast<uint32_t>(core::kPacketWireSize);
+    const uint32_t mtu = SmallestMtu();
+    // Every fragment but the last carries a multiple of 8 bytes (RFC 791).
+    const uint32_t room = mtu > overhead ? (mtu - overhead) & ~uint32_t{7} : 0;
+    if (payload->GetSize() + overhead <= mtu || room == 0) return {{payload, header}};
+    std::vector<std::pair<Ptr<const Packet>, Ipv4Header>> out;
+    for (uint32_t at = 0; at < payload->GetSize(); at += room) {
+        const uint32_t size = std::min(room, payload->GetSize() - at);
+        Ipv4Header h = header;
+        h.SetFragmentOffset(static_cast<uint16_t>(header.GetFragmentOffset() + at));
+        if (at + size < payload->GetSize()) h.SetMoreFragments();  // the last keeps the flag it had
+        h.SetPayloadSize(static_cast<uint16_t>(size));
+        out.emplace_back(payload->CreateFragment(at, size), h);
+    }
+    return out;
+}
+
+void RoutingProtocol::Forward(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address next,
+                              const UnicastForwardCallback& ucb, const ErrorCallback& ecb) {
+    // IPv4 would cut a packet above this link's MTU into fragments of which
+    // only the first has Termite's header. The source has made it fit its own
+    // links, so only a relay with a smaller MTU gets here (#98).
+    if (!FitsMtu(p, header, next)) {
+        NS_LOG_WARN("packet of " << p->GetSize() << " bytes from " << header.GetSource() << " to "
+                                 << header.GetDestination() << " is above the MTU towards " << next
+                                 << ": dropped");
+        if (!ecb.IsNull()) ecb(p, header, Socket::ERROR_MSGSIZE);
+        return;
+    }
+    ForwardData(p, header, next, ucb);
+}
+
+void RoutingProtocol::Carry(uint32_t life, const swarm::core::RouteDecision<core::PacketHeader>& d,
                             const core::PacketHeader& in, Ptr<const Packet> payload,
                             const Ipv4Header& header, int32_t iif,
                             const UnicastForwardCallback& ucb, const LocalDeliverCallback& lcb,
                             const ErrorCallback& ecb) {
     const Ipv4Address next =
         d.action == RouteAction::Unicast ? ToIpv4Address(d.nextHop) : Ipv4Address();
-    m_dataTrace(ToIpv4Address(in.source), in.messageId, static_cast<uint8_t>(d.action), next);
+    if (life == m_life)
+        m_dataTrace(ToIpv4Address(in.source), in.messageId, static_cast<uint8_t>(d.action), next);
     Ipv4Header out = header;
+    // A trace took the node down since it was handed the packet: lost with it.
+    if (life != m_life) {
+        out.SetPayloadSize(payload->GetSize());
+        if (d.action != RouteAction::None && !ecb.IsNull())
+            ecb(payload, out, Socket::ERROR_NOROUTETOHOST);
+        return;
+    }
     switch (d.action) {
     case RouteAction::Unicast: {
         // The core's header for this hop, right after the UDP header (in
         // front of any other transport header).
-        Ptr<Packet> q = AddPacketHeader(payload, header.GetProtocol(), *d.message);
+        Ptr<Packet> q = AddPacketHeader(payload, TransportOf(header), *d.message);
         out.SetPayloadSize(q->GetSize());
-        ForwardData(q, out, next, ucb);
+        Forward(q, out, next, ucb, ecb);
         return;
     }
     case RouteAction::Deliver:
@@ -565,7 +678,7 @@ void RoutingProtocol::Carry(const swarm::core::RouteDecision<core::PacketHeader>
     case RouteAction::Queue: {
         // Fidelity "ch. 4: unknown destination" (#200): held with the header
         // the core holds, until Release or the rreq timeout (Output::discard).
-        Ptr<Packet> q = AddPacketHeader(payload, header.GetProtocol(), *d.message);
+        Ptr<Packet> q = AddPacketHeader(payload, TransportOf(header), *d.message);
         out.SetPayloadSize(q->GetSize());
         Defer(q, out, ucb, ecb);
         return;
@@ -583,13 +696,8 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
                                uint16_t /*protocol*/, const Address& /*from*/,
                                const Address& /*to*/, NetDevice::PacketType type) {
     // Only frames addressed to another node: the rest arrive through RouteInput.
-    if (type != NetDevice::PACKET_OTHERHOST || !m_router) return;
-    Ptr<Packet> q = frame->Copy();
-    Ipv4Header ip;
-    if (q->GetSize() < ip.GetSerializedSize()) return;
-    q->RemoveHeader(ip);
-    if (ip.GetFragmentOffset() != 0) return;  // only a first fragment carries the header
-    const auto h = ReadPacketHeader(q, ip.GetProtocol());
+    if (type != NetDevice::PACKET_OTHERHOST || !m_router || IsDown()) return;
+    const auto h = ReadFrameHeader(frame);
     if (!h || h->nextHop == m_router->self()) return;
     m_router->onReceive(*h);  // deposits once; an overheard frame is never forwarded
 }
