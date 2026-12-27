@@ -46,7 +46,7 @@ After the build it prints the packets sent and received per flow, and a hash of 
 ##TRACE## decisions=3066 fnv=a7524c2f42e7e88f
 ```
 
-Installing it, `core/` without ns-3 included: [docs/install.md](docs/install.md). Building, testing and the comparison harness: [docs/development.md](docs/development.md).
+Installing it, `core/` without ns-3 included: [docs/install.md](docs/install.md). Building, testing and the comparison harness: [docs/development.md](docs/development.md). The repository also opens as a dev container (GitHub Codespaces, VS Code) that builds the module and runs its tests ([how](docs/development.md#docker-and-dev-containers)).
 
 ## How it works
 

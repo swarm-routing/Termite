@@ -94,8 +94,8 @@ docker run --rm -v "$PWD:/src/termite:ro" -v "$PWD/../swarm-adapter-ns3:/src/swa
 | --- | --- | --- |
 | `core/` unit tests | `make core-test VCPKG_ROOT=/path/to/vcpkg` | `core` (core.yml) |
 | `core/` under ASan + UBSan | `cmake -S core -B build/sanitized -DCMAKE_BUILD_TYPE=Debug -DTERMITE_CORE_SANITIZE=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" && cmake --build build/sanitized -j && ctest --test-dir build/sanitized --output-on-failure` | `core` |
-| `core/` tests, then the ns-3 suites (`test.py -s termite` and swarm-core's), strict warnings as errors | `make test` | `ci / ns-latest debug` |
-| the same on the sanitized image | `make test NS3_IMAGE=ghcr.io/swarm-routing/ns3-dev:latest-sanitized` | `ci / ns-latest sanitized` |
+| `core/` tests, then the ns-3 suites (`test.py -s termite` and swarm-core's), strict warnings as errors | `make test VCPKG_ROOT=/path/to/vcpkg` | `ci / ns-latest debug` |
+| the same on the sanitized image | `make test VCPKG_ROOT=/path/to/vcpkg NS3_IMAGE=ghcr.io/swarm-routing/ns3-dev:latest-sanitized` | `ci / ns-latest sanitized` |
 
 A passing suite prints `1 of 1 tests passed` for each module. CI also runs,
 on the image only: the delivery smoke (`routing-compare ... --protocols=termite`,
@@ -135,8 +135,21 @@ this checkout at `/src`; ns-3 is at `/opt/ns-3`, and `ns3-build-contrib
 --help` lists the build options. Set `NS3_IMAGE` for another profile
 (`ghcr.io/swarm-routing/ns3-dev:latest-sanitized`, or a pinned ns-3 release
 such as `3.48-debug`); the images are described in
-swarm-routing/sim-containers ("Which image"). There is no `.devcontainer/`
-yet.
+swarm-routing/sim-containers ("Which image").
+
+**Dev container** ([`.devcontainer/`](../.devcontainer/)): open the repository
+in GitHub Codespaces or in VS Code ("Dev Containers: Reopen in Container"), or
+run `devcontainer up --workspace-folder .`. It starts from
+`ghcr.io/swarm-routing/ns3-dev:latest-debug`, pinned by digest (how to bump it
+is beside the pin in `devcontainer.json`). `post-create.sh` clones the
+`dependencies:` of `.github/workflows/ns3.yml` (swarm-adapter-ns3 and
+sim-tools) beside this checkout at their tags, builds `termite` with them on
+the image's ns-3 tree, and runs its suite, `core/`'s tests included. The tree
+links to your checkout, so after an edit
+`./ns3 build && ./test.py -n -s termite` in `/opt/ns-3` compiles only what
+changed, and `./ns3 run "termite-grid --seed=1"` runs the example.
+`clang-format` and Docker are not in the image: run `make lint` and
+`make headers` on the host.
 
 ## Lint and format
 
@@ -209,6 +222,11 @@ What each release must show is [roadmap.md](roadmap.md).
 - **The first `core/` configure fails offline.** vcpkg downloads the
   registry and swarm-core's release tarball; configure once online, or point
   `SWARM_CORE_DIR` at a checkout's `core/`.
+- **The dev container fails on an arm64 host with "no matching manifest for
+  linux/arm64".** The container runs as `linux/amd64`, but the dev container
+  tool pulls the image for the host's platform. Pull it once by hand, then
+  open the container; it runs emulated, so slowly:
+  `docker pull --platform linux/amd64 <the "image" in .devcontainer/devcontainer.json>`.
 - **A warning fails the build.** `--strict-warnings` turns warnings in this
   module's sources into errors (ns-3's and swarm-core's headers are exempt);
   `make core-test` uses the same flags for `core/`.
