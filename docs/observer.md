@@ -49,6 +49,10 @@ sources `ControlTx`, `ControlRx`, `RouteChanged`, `DataDecision` and
 `StateSize`, the per-node counters of `GetRouterStats()`, and
 `SwarmRoutingHelper::CollectStats` over a set of nodes.
 
+What a trace sink may expect when it calls `Start`, `Shutdown` or `Crash` on a
+node itself, and why it should schedule the call instead, is the adapter's rule:
+[swarm-adapter-ns3, `docs/adopters.md`](https://github.com/swarm-routing/swarm-adapter-ns3/blob/main/docs/adopters.md).
+
 `ObserverTestCase` in `ns3/test/termite-test-suite.cc` (`test.py -s termite`)
 covers it on a four-node diamond: `RouteChanged`, `DataDecision` and
 `StateSize` fire, no control event fires (a data header is not control),
