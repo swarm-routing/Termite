@@ -119,7 +119,7 @@ classDiagram
 | `Config::deterministicMath` and the ns-3 attribute `DeterministicMath`, default off; `det::exp` and `det::pow` at the two calls | swarm-routing/Termite#262 | done |
 | A/B before the default moved: 20 paired seeds, two families, all deltas +0.00 with zero-width CIs; the flag reached the attribute (`##ARGS##`, a misspelt probe is rejected) | swarm-routing/Termite#263, [comment](https://github.com/swarm-routing/Termite/issues/259#issuecomment-7260067702), [switch check](https://github.com/swarm-routing/Termite/issues/259#issuecomment-7260752958) | done |
 | Default on (`Config` and the attribute), fidelity row updated | swarm-routing/Termite#264 | done |
-| A release carries the fix, and the consumer that found it (the site) runs green on it | [v0.2.0](https://github.com/swarm-routing/Termite/releases/tag/v0.2.0) ([doi:10.5281/zenodo.25576958](https://doi.org/10.5281/zenodo.25576958)); the site's run on it is not recorded yet | released; consumer run open |
+| A release carries the fix, and the consumer that found it (the site) runs green on it | [v0.2.0](https://github.com/swarm-routing/Termite/releases/tag/v0.2.0) ([doi:10.5281/zenodo.25576958](https://doi.org/10.5281/zenodo.25576958)); the site pins it (`protocols.lock` at swarm-routing/swarm-routing.github.io `aa128f3`) and its CI compares Termite's native and WebAssembly frame bytes (`FRAMES_GATE=1`); its green run is not linked here yet | released; consumer run open |
 
 ## Preventive actions
 
