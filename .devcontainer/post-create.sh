@@ -7,12 +7,13 @@
 #
 # Nothing here names a repository: the modules, and the modules they build on
 # at their pinned tags, are read from the workflow that calls the org's
-# reusable-ns3-ci.yml (`modules:` and `dependencies:`), so a protocol's
-# repository can copy this file unchanged (this copy is swarm-adapter-ns3's,
+# reusable-ns3-ci.yml (`modules:` and `dependencies:`), so any protocol's
+# repository can use this file (it came from swarm-adapter-ns3,
 # swarm-routing/swarm-adapter-ns3#404). A dependency is cloned beside this
 # checkout, where the Makefile looks for it too; a checkout already there is
 # used as it is, at any revision, unless its origin is another repository.
 set -euo pipefail
+unset GIT_DIR GIT_WORK_TREE  # set by a git hook, they would redirect every git call below
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 workflow=$(grep -l 'uses: .*/reusable-ns3-ci\.yml@' .github/workflows/*.yml | head -n 1)
@@ -33,13 +34,21 @@ for dep in $(value dependencies); do  # name=owner/repo@tag[:subdirectory]
   case "$ref" in *:*) sub=${ref#*:} ref=${ref%%:*} ;; esac
   dir=$(cd .. && pwd)/${repo##*/}
   if [ -e "$dir" ]; then
-    # from the file: git refuses a checkout another user owns; no origin, no objection
-    origin=$(git config --file "$dir/.git/config" remote.origin.url 2>/dev/null || true)
+    # no repository or no origin (exit 1): no objection. safe.directory: git else
+    # refuses a checkout another user owns
+    origin=
+    if [ -e "$dir/.git" ]; then
+      origin=$(git -c safe.directory='*' -C "$dir" config --get remote.origin.url) || [ $? -eq 1 ] || {
+        echo "post-create: git cannot read the checkout at $dir (above); move it or repair it" >&2
+        exit 1
+      }
+    fi
     origin=${origin%/} origin=${origin%.git}
-    case "${origin,,}" in
+    case "${origin,,}" in  # any host: an ssh alias or a mirror is the same repository
       '' | */"${repo,,}" | *:"${repo,,}") ;;
       *)
-        echo "post-create: $name is $repo, but the checkout at $dir is of $origin;" \
+        # the origin itself is not printed: an https one can hold a token
+        echo "post-create: $name is $repo, but the checkout at $dir has another origin;" \
           "move it, or set its origin to $repo" >&2
         exit 1
         ;;

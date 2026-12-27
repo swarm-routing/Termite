@@ -226,7 +226,7 @@ What each release must show is [roadmap.md](roadmap.md).
   linux/arm64".** The container runs as `linux/amd64`, but the dev container
   tool pulls the image for the host's platform. Pull it once by hand, then
   open the container; it runs emulated, so slowly:
-  `docker pull --platform linux/amd64 <the "image" in .devcontainer/devcontainer.json>`.
+  `docker pull --platform linux/amd64 "$(grep -o 'ghcr.io/[^"]*@sha256:[0-9a-f]*' .devcontainer/devcontainer.json)"`.
 - **A warning fails the build.** `--strict-warnings` turns warnings in this
   module's sources into errors (ns-3's and swarm-core's headers are exempt);
   `make core-test` uses the same flags for `core/`.
