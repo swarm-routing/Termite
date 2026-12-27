@@ -116,6 +116,149 @@ void TestHelloReply(Checker& c) {
     c.check(h.router.knows(6) && h.router.knows(7), "replies deposit, addressed or overheard");
 }
 
+void TestReset(Checker& c) {
+    // A node that has learned routes, forwarded data and holds a packet for an
+    // unknown destination, its request still pending.
+    Config cfg;
+    cfg.heldCapacity = 2;
+    Harness h(0, cfg);
+    struct Discards : Sink {
+        int discards = 0;
+        void discard(NodeAddress, std::size_t) override { ++discards; }
+    } sink;
+    h.router.setOutput(&sink);
+    h.router.start();
+    h.router.onReceive(hello(1, 0, 3));
+    h.router.onReceive(hello(2, kInvalidAddress, 4));  // its reply is pending
+    const PacketHeader transit = dataFrame(2, 1, 2, 0, 9);
+    c.check(h.router.onReceive(transit).action == RouteAction::Unicast, "forwards in transit");
+    c.check(h.router.originate(9).action == RouteAction::Queue, "holds for an unknown node");
+    const std::uint32_t lastId = sink.control.back().message->messageId;
+
+    h.router.reset();
+    c.check(h.router.table().empty() && h.router.neighbors().empty(), "no route, no neighbour");
+    c.check(!h.router.requesting(9) && h.router.held() == 0, "no request, nothing held");
+    c.check(h.router.forwarded().size() == 0, "no forwarded ID");
+    const std::size_t sent = sink.control.size();
+    h.events.runUntil(100.0);
+    c.check(sink.control.size() == sent && sink.discards == 0,
+            "no timer from before acts: no hello, reply, seed or timeout");
+    c.check(h.events.pending() == 0, "and none runs on");
+
+    // It starts as a fresh node does: a hello within its phase, one a period.
+    h.router.start();
+    h.events.runUntil(100.1);
+    c.check(sink.count(PacketType::Hello, RouteAction::Broadcast) == 1, "the first hello");
+    c.check(sink.control.back().message->messageId > lastId,
+            "with a new message ID: neighbours still hold the old ones as duplicates");
+    h.events.runUntil(103.1);
+    c.check(sink.count(PacketType::Hello, RouteAction::Broadcast) == 4, "one chain of hellos");
+    h.router.onReceive(hello(1, 0, 5));
+    h.router.onReceive(hello(2, 0, 5));
+    c.check(h.router.onReceive(transit).action == RouteAction::Unicast,
+            "a packet it forwarded before is no duplicate now");
+
+    // Held packets do not add up over restarts.
+    for (int i = 0; i < 5; ++i) {
+        h.router.reset();
+        h.router.start();
+        c.check(h.router.originate(9).action == RouteAction::Queue && h.router.requesting(9),
+                "each restart holds and requests afresh");
+    }
+}
+
+void TestResetInsideCallback(Checker& c) {
+    // A trace fired by what the router does may take the node down, or down
+    // and up again: once, from the first event `on` selects.
+    struct Trip : Sink, swarm::core::IRouterObserver {
+        enum class On { Never, Send, Release, Added, Removed };
+        Router* router = nullptr;
+        On on = On::Never;
+        bool restart = false;
+        int releases = 0;
+        void trip(On event) {
+            if (event != on) return;
+            on = On::Never;
+            router->reset();
+            if (restart) router->start();
+        }
+        void sendControl(const Decision& d) override {
+            Sink::sendControl(d);
+            trip(On::Send);
+        }
+        void release(NodeAddress, const std::vector<Decision>&) override {
+            ++releases;
+            trip(On::Release);
+        }
+        void onRouteChanged(NodeAddress, NodeAddress, bool added) override {
+            trip(added ? On::Added : On::Removed);
+        }
+    };
+    // Decay, hello and seed: the timers of a started router with an empty table.
+    constexpr std::size_t kTimers = 3;
+    for (const bool restart : {false, true}) {
+        const std::size_t timers = restart ? kTimers : 0;
+        const auto run = [&](Trip::On on, bool neighbor, const char* what) {
+            Harness h(0);
+            Trip trip;
+            trip.router = &h.router;
+            trip.restart = restart;
+            h.router.setOutput(&trip);
+            h.router.setObserver(&trip);
+            h.router.start();
+            if (neighbor) h.router.onReceive(hello(1, 0, 3));
+            trip.on = on;
+            h.events.runUntil(200.0);
+            c.check(trip.on == Trip::On::Never, what);
+            c.check(h.router.table().empty() && h.router.neighbors().empty(), what);
+            c.check(h.events.pending() == timers, what);
+        };
+        run(Trip::On::Send, false, "from a hello's send: one chain of each timer, or none");
+        run(Trip::On::Send, true, "from a seed's send: one chain of each timer, or none");
+        run(Trip::On::Removed, true, "from a decay tick: one chain of each timer, or none");
+
+        // A new neighbour's row, cell by cell, while the neighbours are walked.
+        Harness h(0);
+        Trip trip;
+        trip.router = &h.router;
+        trip.restart = restart;
+        h.router.setOutput(&trip);
+        h.router.setObserver(&trip);
+        h.router.start();
+        for (NodeAddress n : {1u, 2u, 3u})
+            h.router.onReceive(hello(n, 0, 3));
+        trip.on = Trip::On::Added;
+        h.router.onReceive(hello(4, 0, 3));
+        c.check(h.router.table().empty() && h.router.neighbors().empty(),
+                "from a cell added: nothing of the old life is left");
+
+        // Two requests, each of two walks: the first walk sent is the last.
+        h.router.onReceive(hello(1, 0, 4));
+        std::size_t sent = trip.control.size();
+        trip.on = Trip::On::Send;
+        h.router.originate(8);
+        c.check(trip.control.size() == sent + 1, "from a RREQ's send: no second RREQ");
+        c.check(!h.router.requesting(8) && h.router.held() == 0, "and no request is left");
+
+        // One packet makes both its source and its previous hop known.
+        h.router.start();
+        h.router.onReceive(hello(1, 0, 5));
+        h.router.originate(8);
+        h.router.originate(9);
+        trip.on = Trip::On::Release;
+        h.router.onReceive(dataFrame(8, 0, 9, 0, 6));
+        c.check(trip.releases == 1, "from a release: no other destination is released");
+        c.check(h.router.held() == 0 && h.router.neighbors().empty(), "and nothing is held");
+    }
+
+    Harness twice(0);
+    Sink sink;
+    twice.router.setOutput(&sink);
+    twice.router.start();
+    twice.router.start();
+    c.check(twice.events.pending() == kTimers, "started twice: one chain of each timer");
+}
+
 void TestHelloOverheardReply(Checker& c) {
     // TRM-002 (swarm-routing/Termite#260): a node that overhears a hello
     // reply before its own first hello has a table that is not empty, so it
