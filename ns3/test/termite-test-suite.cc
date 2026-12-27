@@ -41,6 +41,8 @@
 #include "ns3/mobility-helper.h"
 #include "ns3/mobility-model.h"
 #include "ns3/packet-socket-address.h"
+#include "ns3/simple-channel.h"
+#include "ns3/simple-net-device.h"
 #include "ns3/simulator.h"
 #include "ns3/socket.h"
 #include "ns3/swarm-core-module.h"
@@ -178,6 +180,16 @@ private:
             ns3::termite::ReadPacketHeader(FromBytes(std::vector<uint8_t>(7, 1)), kUdp).has_value(),
             false, "shorter than a UDP header");
 
+        // A first fragment keeps its whole datagram's UDP length (#98).
+        const Ptr<Packet> firstPart = datagram->CreateFragment(0, 40);
+        const Ptr<Packet> firstOn = ns3::termite::AddPacketHeader(firstPart, kUdp, headers[0]);
+        const auto onAir = Bytes(firstOn);
+        NS_TEST_EXPECT_MSG_EQ(((uint32_t{onAir[4]} << 8) | onAir[5]), on->GetSize(),
+                              "the datagram's length and the header's");
+        NS_TEST_EXPECT_MSG_EQ(
+            (Bytes(ns3::termite::StripPacketHeader(firstOn, kUdp)) == Bytes(firstPart)), true,
+            "stripped back, byte for byte");
+
         // ns-3's Serialize writes the core codec's bytes (#90).
         for (const PacketHeader& h : headers) {
             std::vector<uint8_t> core;
@@ -195,7 +207,7 @@ private:
         const auto frame = [&](uint16_t fragmentOffset) {
             Ipv4Header ip;
             ip.SetSource(Ipv4Address("10.1.1.1"));
-            ip.SetDestination(Ipv4Address("10.1.1.4"));
+            ip.SetDestination(ToIpv4Address(h.destination));
             ip.SetProtocol(kUdp);
             ip.SetPayloadSize(static_cast<uint16_t>(datagram->GetSize()));
             ip.SetFragmentOffset(fragmentOffset);
@@ -209,9 +221,32 @@ private:
         const auto whole = ns3::termite::ReadFrameHeader(frame(0));
         NS_TEST_ASSERT_MSG_EQ(whole.has_value(), true, "reads from a whole frame");
         NS_TEST_EXPECT_MSG_EQ((*whole == h), true, "same header back");
+        // In a later fragment the header is at the front of the payload, never
+        // read after what would be a UDP header in a first one (#98).
         for (uint16_t offset : {8, 256 * 8, 1480}) {
             NS_TEST_EXPECT_MSG_EQ(ns3::termite::ReadFrameHeader(frame(offset)).has_value(), false,
-                                  "a later fragment has no header");
+                                  "a later fragment's header is not after 8 bytes");
+            Ipv4Header ip;
+            Ptr<Packet> later = frame(offset);
+            later->RemoveHeader(ip);
+            later->RemoveAtStart(8);  // the header now comes first
+            later->AddHeader(ip);
+            const auto front = ns3::termite::ReadFrameHeader(later);
+            NS_TEST_ASSERT_MSG_EQ(front.has_value(), true, "but at the front");
+            NS_TEST_EXPECT_MSG_EQ((*front == h), true, "same header back");
+            // Payload that reads as a header is not one: another destination,
+            // or a control type, which would schedule a reply.
+            PacketHeader elsewhere = h;
+            elsewhere.destination = h.source;
+            PacketHeader hello = h;
+            hello.type = PacketType::Hello;
+            for (const PacketHeader& lookalike : {elsewhere, hello}) {
+                Ptr<Packet> p = Create<Packet>(16);
+                p->AddHeader(ns3::termite::TermiteHeader(lookalike));
+                p->AddHeader(ip);
+                NS_TEST_EXPECT_MSG_EQ(ns3::termite::ReadFrameHeader(p).has_value(), false,
+                                      "a lookalike in a later fragment is payload");
+            }
         }
         std::vector<uint8_t> bytes = Bytes(frame(0));
         // The longest IPv4 header (IHL 15): 40 bytes of options in front of UDP.
@@ -391,6 +426,13 @@ public:
         Ptr<MobilityModel> m = m_nodes.Get(i)->GetObject<MobilityModel>();
         Simulator::Schedule(Seconds(at), [m, where] { m->SetPosition(where); });
     }
+    /// Node `i`'s device takes packets of at most `mtu` bytes.
+    void SetMtu(uint32_t i, uint16_t mtu) { m_devs.Get(i)->SetMtu(mtu); }
+    /// At `at`, node `i` shuts down, crashes or starts (its protocol, IPv4
+    /// interfaces and radio; #92).
+    void Lifecycle(double at, uint32_t i, SwarmLifecycleOp op) {
+        SwarmLifecycleHelper().Schedule(Seconds(at), m_nodes.Get(i), op);
+    }
     /// True when node `i` holds pheromone for `destination` through any node.
     bool Knows(uint32_t i, uint32_t destination) const {
         for (uint32_t k = 0; k < m_nodes.GetN(); ++k) {
@@ -415,11 +457,12 @@ public:
     }
 
     /// Node `from` sends `count` data packets of kPayload bytes to `to`.
-    void Send(double at, double interval, uint32_t count, uint32_t from, Ipv4Address to) {
+    void Send(double at, double interval, uint32_t count, uint32_t from, Ipv4Address to,
+              uint32_t payload = kPayload) {
         Ptr<Socket> s = Socket::CreateSocket(m_nodes.Get(from), UdpSocketFactory::GetTypeId());
         m_sockets.push_back(s);
         for (uint32_t k = 0; k < count; ++k) {
-            Simulator::Schedule(Seconds(at + interval * k), &Net::SendData, this, s, to);
+            Simulator::Schedule(Seconds(at + interval * k), &Net::SendData, this, s, to, payload);
         }
     }
 
@@ -494,8 +537,8 @@ private:
         m_sockets.push_back(s);
     }
 
-    void SendData(Ptr<Socket> s, Ipv4Address to) {
-        s->SendTo(Create<Packet>(kPayload), 0, InetSocketAddress(to, kDataPort));
+    void SendData(Ptr<Socket> s, Ipv4Address to, uint32_t payload) {
+        s->SendTo(Create<Packet>(payload), 0, InetSocketAddress(to, kDataPort));
     }
 
     static void Receive(Net* net, uint32_t node, Ptr<Socket> s) {
@@ -1423,6 +1466,310 @@ std::unique_ptr<Net> Diamond(uint32_t seed, bool observe = false,
     return n;
 }
 
+/// Datagrams larger than the MTU (#98), over two hops both ways: IPv4
+/// fragments them, and each arrives whole.
+class FragmentTestCase : public TestCase {
+public:
+    FragmentTestCase() : TestCase("fragments: a datagram above the MTU arrives whole") {}
+
+private:
+    void DoRun() override {
+        for (const uint32_t payload : {2260u, 3000u, 6000u}) {
+            Net net({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, 1);
+            net.Send(2.0, 0.5, 20, 0, net.Addr(2), payload);
+            net.Send(2.2, 0.5, 20, 2, net.Addr(0), payload);
+            net.Run(15.0);
+            NS_TEST_EXPECT_MSG_GT(net.received[2], 16u, "0 to 2, " << payload << " bytes");
+            NS_TEST_EXPECT_MSG_GT(net.received[0], 16u, "2 to 0, " << payload << " bytes");
+            NS_TEST_EXPECT_MSG_EQ((net.sizes == std::set<uint32_t>{payload}), true,
+                                  "whole datagrams only");
+        }
+        // 2245 bytes are the most that fit Wi-Fi's 2296-byte MTU with the IPv4
+        // (20), UDP (8) and Termite (23) headers: one decision per hop there,
+        // two from 2246 on.
+        std::map<uint32_t, uint32_t> ids;
+        for (const uint32_t payload : {2245u, 2246u}) {
+            Net net({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, 1);
+            net.Send(2.0, 0.5, 1, 0, net.Addr(2), payload);
+            net.Run(6.0);
+            NS_TEST_EXPECT_MSG_EQ(net.received[2], 1u, payload << " bytes arrive");
+            NS_TEST_EXPECT_MSG_EQ((net.sizes == std::set<uint32_t>{payload}), true, "whole");
+            for (std::size_t i = 0; i < net.actions.size(); ++i) {
+                if (net.actionNodes[i] == 2 &&
+                    net.actions[i] == static_cast<uint8_t>(RouteAction::Deliver))
+                    ++ids[payload];
+            }
+        }
+        NS_TEST_EXPECT_MSG_EQ(ids[2245], 1u, "a datagram that fits is one packet");
+        NS_TEST_EXPECT_MSG_EQ(ids[2246], 2u, "one byte more is two");
+
+        RelayAboveMtu();
+        HeldAboveMtu();
+        SecondInterface();
+        ResendAboveMtu();
+    }
+
+    /// A relay with a smaller MTU drops with a reason: nothing arrives, in part
+    /// or whole, and its error callback says so.
+    void RelayAboveMtu() {
+        Net net({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, 1);
+        net.SetMtu(1, 1000);
+        uint32_t drops = 0;
+        net.L3(1)->TraceConnectWithoutContext("Drop", MakeBoundCallback(&CountRouteErrors, &drops));
+        net.Send(2.0, 0.5, 4, 0, net.Addr(2), 2000);
+        net.Send(2.1, 0.5, 4, 0, net.Addr(2), 900);
+        net.Run(6.0);
+        NS_TEST_EXPECT_MSG_EQ((net.sizes == std::set<uint32_t>{900}), true,
+                              "only what fits the relay's link arrives");
+        NS_TEST_EXPECT_MSG_EQ(drops, 4u, "each one above it is dropped with an error");
+    }
+
+    /// A held packet the link refuses is not counted as forwarded.
+    void HeldAboveMtu() {
+        Net n({{-200, 0, 0}, {0, 0, 0}, {200, 0, 0}, {0, 2000, 0}}, 1);
+        n.Lay(0.1, 0, 1, Trail(n, 0, 0, 1, kTrailId, 32));
+        n.Lay(0.2, 2, 1, Trail(n, 2, 2, 1, kTrailId + 1, 32));
+        n.Lay(0.5, 0, 1, {PacketType::Data, n.Core(0), n.Core(3), n.Core(0), n.Core(1), 77, 31});
+        uint32_t held = 0;
+        // Between a RREQ (20 + 8 + 23 bytes) and the held packet (8 more).
+        Simulator::Schedule(Seconds(0.9), [&] {
+            held = n.Proto(1)->GetDeferredQueue()->Size();
+            n.SetMtu(1, 55);
+        });
+        uint32_t drops = 0;
+        n.L3(1)->TraceConnectWithoutContext("Drop", MakeBoundCallback(&CountRouteErrors, &drops));
+        n.Lay(1.0, 0, 1, {PacketType::Data, n.Core(3), n.Core(1), n.Core(0), n.Core(1), 99, 30});
+        n.Run(1.5);
+        uint64_t forwarded = 0;
+        for (const auto& c : n.Proto(1)->GetDeferredQueue()->Stats().byClass)
+            forwarded += c.forwarded;
+        NS_TEST_EXPECT_MSG_EQ(held, 1u, "held");
+        NS_TEST_EXPECT_MSG_EQ(drops, 1u, "released and refused by the link");
+        NS_TEST_EXPECT_MSG_EQ(forwarded, 0u, "and not counted as forwarded");
+    }
+
+    /// The MTU is that of the interface used: a second one on the subnet, with
+    /// a smaller MTU, refuses nothing.
+    void SecondInterface() {
+        Net n({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, 1);
+        Ptr<SimpleNetDevice> other = CreateObject<SimpleNetDevice>();
+        other->SetAddress(Mac48Address::Allocate());
+        other->SetChannel(CreateObject<SimpleChannel>());
+        n.L3(1)->GetObject<Node>()->AddDevice(other);
+        const uint32_t iface = n.L3(1)->AddInterface(other);
+        n.L3(1)->AddAddress(iface, Ipv4InterfaceAddress("10.1.1.200", "255.255.255.0"));
+        n.L3(1)->SetUp(iface);
+        other->SetMtu(500);
+        n.Send(2.0, 0.5, 4, 0, n.Addr(2), 900);
+        n.Run(6.0);
+        NS_TEST_EXPECT_MSG_EQ(n.received[2], 4u, "relayed on the radio, whose MTU they fit");
+    }
+
+    /// The link shrinks as a packet is decided again after a MAC loss: IPv4
+    /// must not cut the resend.
+    void ResendAboveMtu() {
+        Net n({{0, 0, 0}, {150, 100, 0}, {150, -100, 0}, {300, 0, 0}}, 1);
+        m_net = &n;
+        m_firstHop.clear();
+        m_resends = 0;
+        n.Proto(0)->TraceConnectWithoutContext("Data",
+                                               MakeCallback(&FragmentTestCase::Decided, this));
+        uint32_t cut = 0;
+        n.L3(0)->TraceConnectWithoutContext("Tx", MakeBoundCallback(&CountFragments, &cut));
+        n.Send(1.0, 0.1, 40, 0, n.Addr(3), 900);
+        n.Send(1.05, 0.1, 40, 3, n.Addr(0));
+        n.Move(3.0, 1, {150, 5000, 0});
+        n.Move(3.0, 2, {150, 5000, 0});
+        n.Move(3.5, 2, {150, -100, 0});
+        n.Run(6.0);
+        m_net = nullptr;
+        NS_TEST_EXPECT_MSG_GT(m_resends, 0u, "a packet was decided again");
+        NS_TEST_EXPECT_MSG_EQ(cut, 0u, "and not cut by IPv4");
+    }
+    void Decided(Ipv4Address source, uint32_t id, uint8_t action, Ipv4Address next) {
+        if (action != static_cast<uint8_t>(RouteAction::Unicast)) return;
+        const auto [it, first] = m_firstHop.emplace(std::make_pair(source, id), next);
+        if (first || it->second == next) return;
+        ++m_resends;
+        m_net->SetMtu(0, 500);
+        Simulator::Schedule(MicroSeconds(1), [net = m_net] { net->SetMtu(0, 2296); });
+    }
+    static void CountFragments(uint32_t* count, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t) {
+        Ipv4Header ip;
+        p->PeekHeader(ip);
+        if (ip.GetFragmentOffset() != 0) ++*count;
+    }
+    Net* m_net = nullptr;
+    std::map<std::pair<Ipv4Address, uint32_t>, Ipv4Address> m_firstHop;
+    uint32_t m_resends = 0;
+
+    static void CountRouteErrors(uint32_t* count, const Ipv4Header&, Ptr<const Packet>,
+                                 Ipv4L3Protocol::DropReason reason, Ptr<Ipv4>, uint32_t) {
+        if (reason == Ipv4L3Protocol::DROP_ROUTE_ERROR) ++*count;
+    }
+};
+
+/// A relay goes down and starts again (#92): on the chain 0 - 1 - 2 with data
+/// both ways, node 1 goes down at 10 s and is back at 15 s.
+class NodeRestartTestCase : public TestCase {
+public:
+    explicit NodeRestartTestCase(SwarmLifecycleOp down)
+        : TestCase(std::string("lifecycle: a relay restarts after a ") +
+                   (down == SwarmLifecycleOp::Crash ? "crash" : "shutdown")),
+          m_down(down) {}
+
+private:
+    struct Result {
+        std::vector<std::string> trace;
+        uint32_t before = 0;  ///< data delivered by 10 s
+        uint32_t down = 0;    ///< by 15 s
+        uint32_t back0 = 0;   ///< delivered to node 0 from 15 s to 40 s
+        uint32_t back2 = 0;   ///< and to node 2
+        bool knewBefore = false;
+        bool knewDown = false;
+        bool knewAtStart = false;
+    };
+
+    Result RunOnce(uint32_t seed, bool restart) const {
+        Net net({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, seed);
+        net.Send(2.0, 0.25, 144, 0, net.Addr(2));
+        net.Send(2.1, 0.25, 144, 2, net.Addr(0));
+        Result r;
+        const auto delivered = [&net] { return net.received[0] + net.received[2]; };
+        const auto knows = [&net] { return net.Knows(1, 0) || net.Knows(1, 2); };
+        Simulator::Schedule(Seconds(9.999), [&] {
+            r.before = delivered();
+            r.knewBefore = knows();
+        });
+        if (restart) {
+            net.Lifecycle(10.0, 1, m_down);
+            net.Lifecycle(15.0, 1, SwarmLifecycleOp::Start);
+        }
+        Simulator::Schedule(Seconds(14.999), [&] {
+            r.down = delivered();
+            r.back0 = net.received[0];
+            r.back2 = net.received[2];
+            r.knewDown = knows();
+        });
+        // The same instant as the start, scheduled after it: before any frame.
+        Simulator::Schedule(Seconds(15.0), [&] { r.knewAtStart = knows(); });
+        net.Run(40.0);
+        r.back0 = net.received[0] - r.back0;
+        r.back2 = net.received[2] - r.back2;
+        r.trace = net.trace;
+        return r;
+    }
+
+    void DoRun() override {
+        const Result a = RunOnce(1, true);
+        NS_TEST_EXPECT_MSG_EQ(a.knewBefore, true, "the relay had routes");
+        NS_TEST_EXPECT_MSG_GT(a.before, 40u, "delivery before (64 sent)");
+        NS_TEST_EXPECT_MSG_EQ(a.knewDown, false, "a node that is down knows nothing");
+        NS_TEST_EXPECT_MSG_LT_OR_EQ(a.down - a.before, 1u,
+                                    "no delivery through a relay that is down (one may be in "
+                                    "flight)");
+        NS_TEST_EXPECT_MSG_EQ(a.knewAtStart, false, "no route survives the restart");
+        // 92 are sent each way after the restart; the ends find the relay again
+        // by hellos, or at the latest by seeds (one per 30 s).
+        NS_TEST_EXPECT_MSG_GT(a.back0, 30u, "delivery recovers from node 2 to node 0");
+        NS_TEST_EXPECT_MSG_GT(a.back2, 30u, "delivery recovers from node 0 to node 2");
+        for (const auto& line : a.trace) {
+            std::istringstream in(line);
+            int64_t ns = 0;
+            std::string node;
+            in >> ns >> node;
+            const bool decidedDown = node == "n1" && ns > 10'000'000'000 && ns < 15'000'000'000;
+            NS_TEST_EXPECT_MSG_EQ(decidedDown, false, "no decision while down: " << line);
+        }
+        NS_TEST_EXPECT_MSG_EQ((RunOnce(1, true).trace == a.trace), true,
+                              "same seed, same failure schedule: identical");
+        NS_TEST_EXPECT_MSG_EQ((RunOnce(1, false).trace != a.trace), true,
+                              "without the failure: another run");
+    }
+
+    SwarmLifecycleOp m_down;
+};
+
+/// Shut down before the simulation runs, started at 5 s (#92): nothing is sent
+/// before, and then one hello per period.
+class NodeStartsLateTestCase : public TestCase {
+public:
+    NodeStartsLateTestCase()
+        : TestCase("lifecycle: a node shut down before the run begins at its start") {}
+
+private:
+    void ControlTx(uint8_t, bool, uint32_t) {
+        ++(Simulator::Now() < Seconds(5.0) ? m_before : m_after);
+    }
+
+    void DoRun() override {
+        Net n({{0, 0, 0}}, 1);
+        n.Proto(0)->TraceConnectWithoutContext(
+            "ControlTx", MakeCallback(&NodeStartsLateTestCase::ControlTx, this));
+        n.Proto(0)->Shutdown();
+        Simulator::Schedule(Seconds(5.0), [&] { n.Proto(0)->Start(); });
+        n.Run(8.5);
+        NS_TEST_EXPECT_MSG_EQ(m_before, 0u, "a node that is down says nothing");
+        NS_TEST_EXPECT_MSG_EQ(m_after, 4u, "then a hello a second");
+    }
+
+    uint32_t m_before = 0;
+    uint32_t m_after = 0;
+};
+
+/// A trace takes the node down as its first held packet leaves (#92): none of
+/// the held packets leaves, and each is dropped once.
+class CrashInReleaseTestCase : public TestCase {
+public:
+    explicit CrashInReleaseTestCase(bool restart)
+        : TestCase(std::string("lifecycle: a crash") + (restart ? " and restart" : "") +
+                   " while held packets are released"),
+          m_restart(restart) {}
+
+private:
+    void Data(Ipv4Address, uint32_t, uint8_t action, Ipv4Address) {
+        if (m_crashed || action != static_cast<uint8_t>(swarm::core::RouteAction::Unicast)) return;
+        m_crashed = true;
+        m_proto->Crash();
+        if (m_restart) m_proto->Start();
+    }
+    void Forwarded(const Ipv4Header&, Ptr<const Packet>, uint32_t) { ++m_forwarded; }
+    void Dropped(const Ipv4Header& header, Ptr<const Packet>, Ipv4L3Protocol::DropReason, Ptr<Ipv4>,
+                 uint32_t) {
+        if (header.GetDestination() == m_destination)
+            ++m_dropped;  // not control that finds it down
+    }
+
+    void DoRun() override {
+        Net n({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, 1);
+        m_proto = n.Proto(0);
+        m_destination = n.Addr(2);
+        m_proto->TraceConnectWithoutContext("Data",
+                                            MakeCallback(&CrashInReleaseTestCase::Data, this));
+        n.L3(0)->TraceConnectWithoutContext("UnicastForward",
+                                            MakeCallback(&CrashInReleaseTestCase::Forwarded, this));
+        n.L3(0)->TraceConnectWithoutContext("Drop",
+                                            MakeCallback(&CrashInReleaseTestCase::Dropped, this));
+        n.Send(0.5, 0.0, 3, 0, n.Addr(2));
+        uint32_t held = 0;
+        Simulator::Schedule(Seconds(0.5001), [&] { held = m_proto->GetDeferredQueue()->Size(); });
+        n.Run(1.0);
+        NS_TEST_EXPECT_MSG_EQ(held, 3u, "three packets held");
+        NS_TEST_EXPECT_MSG_EQ(m_crashed, true, "the reply released them");
+        NS_TEST_EXPECT_MSG_EQ(m_forwarded, 0u, "none leaves a node that went down");
+        NS_TEST_EXPECT_MSG_EQ(m_dropped, 3u, "each is dropped once");
+        NS_TEST_EXPECT_MSG_EQ(m_proto->GetDeferredQueue()->Size(), 0u, "none is left held");
+        m_proto = nullptr;
+    }
+
+    bool m_restart;
+    bool m_crashed = false;
+    uint32_t m_forwarded = 0;
+    Ipv4Address m_destination;
+    uint32_t m_dropped = 0;
+    Ptr<ns3::termite::RoutingProtocol> m_proto;
+};
+
 class DeterminismTestCase : public TestCase {
 public:
     DeterminismTestCase()
@@ -1719,6 +2066,12 @@ public:
         AddTestCase(new ControlLookalikeTestCase, TestCase::Duration::QUICK);
         AddTestCase(new OverhearTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ObserverTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new NodeRestartTestCase(SwarmLifecycleOp::Crash), TestCase::Duration::QUICK);
+        AddTestCase(new NodeRestartTestCase(SwarmLifecycleOp::Shutdown), TestCase::Duration::QUICK);
+        AddTestCase(new FragmentTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new NodeStartsLateTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new CrashInReleaseTestCase(false), TestCase::Duration::QUICK);
+        AddTestCase(new CrashInReleaseTestCase(true), TestCase::Duration::QUICK);
         AddTestCase(new DeterminismTestCase, TestCase::Duration::QUICK);
 #ifdef TERMITE_ROUTING_BENCH
         AddTestCase(MakeTermiteBenchDropsTestCase(), TestCase::Duration::QUICK);
