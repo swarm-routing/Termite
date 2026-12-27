@@ -13,6 +13,11 @@ This is the class documentation of the public API:
 - **`ns3/model`, `ns3/helper`**: the ns-3 contrib module `termite`: the core's
   header as an `ns3::Header`, the routing protocol adapter, and `TermiteHelper`.
 
+How the layers and ports fit together is in the
+[architecture](https://github.com/swarm-routing/Termite/blob/main/docs/architecture.md);
+every parameter, with its default, unit and source, is in the
+[configuration table](https://github.com/swarm-routing/Termite/blob/main/docs/configuration.md).
+
 Install it with the [install guide](https://github.com/swarm-routing/Termite/blob/main/docs/install.md).
 The repository's [README](https://github.com/swarm-routing/Termite#readme)
 has the project's status and how to cite it; what the implementation follows
