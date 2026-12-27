@@ -159,6 +159,7 @@ classDiagram
 | 2026-12-02 | This document and the preventive core test (swarm-routing/Termite#269, `c8fe73a`) |
 | 2026-12-02 | The maintainer keeps [R05] §4.2.6 as written, no deviation ([decision](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7346869521), [logged](https://github.com/swarm-routing/Termite/issues/260#issuecomment-7346911219)) |
 | 2026-12-23 | v0.2.0 released with the record and the test |
+| 2026-12-27 | The site, which found it, runs green on v0.2.0 with the rule as kept ([Pages run 52132502362](https://github.com/swarm-routing/swarm-routing.github.io/actions/runs/52132502362), `dc30f5d`) |
 
 ## Links
 
