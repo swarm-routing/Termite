@@ -152,10 +152,20 @@ make check            # lint, both test levels, headers and org-sync together
 ```
 
 `make lint` and `make format` run `clang-format-18`; where version 18 has
-another name, pass it: `CLANG_FORMAT=<binary> make lint`.
+another name, such as plain `clang-format`, pass it:
+
+```bash
+CLANG_FORMAT=clang-format make lint
+```
 
 `make lint`, `make format`, `make headers` and `make org-sync-check` fetch the
-org tools, the style file among them, into `~/.cache/swarm-routing/`.
+org tools, the style file among them, into `~/.cache/swarm-routing/` on every
+run, so they need the network. They take the commit `.github/org-sync.lock`
+names, while CI's format step reads the style from the org's `main`: right
+after a style change there the two can differ, and `ORG_REF=main make lint`
+checks against `main`. An uncommitted `.clang-format` in the repository root
+replaces the org's style in both targets, and CI never sees it: delete a stray
+copy.
 
 ## CI map
 
