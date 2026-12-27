@@ -195,7 +195,8 @@ public:
     /// The output port and the observer may call reset() and start() (a trace
     /// that crashes or restarts the node): inside a call or a timer of this
     /// router they take effect, in order, when it returns, so nothing is
-    /// cleared under a loop and no timer of the old life is left running.
+    /// cleared under a loop and no timer of the old life is left running. That
+    /// call still finishes: the decision it returns can be of the old life.
     void reset();
 
     /// The local transport sends a data packet to `destination`. Unicast with

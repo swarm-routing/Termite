@@ -14,7 +14,9 @@ The bytes a node receives from the network are untrusted. The packet decoder,
 `decodePacket` (`core/termite-packet.cc`), is the only code here that parses
 Termite's header, on every data and control packet a node receives and on
 every frame it overhears. The ns-3 adapter only locates the header's bytes
-(`ns3/model/termite-header.cc`) and hands them to it.
+(`ns3/model/termite-header.cc`) and hands them to it; in an IPv4 fragment
+that is not the first, it accepts only a data header for the packet's own
+destination.
 
 What it guarantees: it reads through swarm-core's bounds-checked little-endian
 reader and fails closed. A wrong version byte, an unknown packet type, a short
