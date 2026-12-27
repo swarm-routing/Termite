@@ -29,5 +29,5 @@ and the glossary), [`AGENTS.md`](../AGENTS.md) (build, verify, the rules).
 
 | Page | What it answers |
 |---|---|
-| [fidelity.md, "Anchor of record"](fidelity.md#anchor-of-record-run-s) | The run that reproduces the dissertation's trend: its cells, seeds and verdict. |
+| [fidelity.md, "Anchor of record"](fidelity.md#anchor-of-record-run-s) | The run Termite's anchor rests on: its cells, seeds, and the gates of Amendment 1 it passed (delivery falls with speed; path length rises relative to AODV's). |
 | [development.md, "Run"](development.md#run) | The example, the comparison harness, and where campaigns run. |
