@@ -33,6 +33,14 @@
 //    packet leaves with the header the core gives it for that hop, or is
 //    dropped through its error callback; at the rreq timeout
 //    (IRouterOutput::discard) the base drops them (DiscardDeferred).
+//  - a datagram this node originates that would exceed the MTU with the
+//    header on is cut into IPv4 fragments first, each a packet of its own to
+//    the core, with its own header (#98): after the UDP header in the first
+//    fragment, at the front of the IPv4 payload in the others. The destination
+//    takes each header off and IPv4 reassembles the datagram. A relay whose
+//    link has a smaller MTU than the source's drops the packet through its
+//    error callback (ERROR_MSGSIZE); a resend above the new link's MTU is lost
+//    with a log line, its MAC drop being reported already.
 //  - control packets (RREQ, RREP, #200; hello, seed, #201): the core's header
 //    alone, as the UDP payload of swarm-core's control sockets on
 //    kTermitePort. A hello is a one-hop broadcast (BroadcastControl); every
@@ -49,6 +57,11 @@
 //    resent with the core's header (ForwardData, on the forwarding callback
 //    of the data path), or it is lost.
 //  - decay, hellos and seeds: core::Router::start(), on the Timers() port.
+//  - node lifecycle (SwarmRoutingBase's Shutdown, Crash and Start, #92): going
+//    down clears the core (core::Router::reset) and sends nothing, since ch. 4
+//    has no packet for leaving; while down the node neither routes nor
+//    overhears; Start runs core::Router::start() again, on the empty table a
+//    fresh node has, its phases drawn from the seeded stream.
 #ifndef TERMITE_ROUTING_PROTOCOL_H
 #define TERMITE_ROUTING_PROTOCOL_H
 
@@ -59,7 +72,9 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace termite::core {
@@ -115,6 +130,7 @@ public:
     bool RouteInput(Ptr<const Packet> p, const Ipv4Header& header, Ptr<const NetDevice> idev,
                     const UnicastForwardCallback& ucb, const MulticastForwardCallback& mcb,
                     const LocalDeliverCallback& lcb, const ErrorCallback& ecb) override;
+    void SetIpv4(Ptr<Ipv4> ipv4) override;
 
 protected:
     void DoInitialize() override;
@@ -128,6 +144,9 @@ protected:
     void OnLinkFailure(Ipv4Address neighbor) override;
     void OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address failedNext,
                            Ipv4Address prev) override;
+    void DoNodeShutdown() override;
+    void DoNodeCrash() override;
+    void DoNodeStart() override;
 
 private:
     class Output;  // the core's route-discovery sends (core::IRouterOutput)
@@ -141,14 +160,33 @@ private:
                  const std::vector<swarm::core::RouteDecision<core::PacketHeader>>& decisions);
     /// Carries out the core's decision on a data packet: `payload` is the
     /// IPv4 payload without a Termite header; `in` names the packet for the
-    /// Data trace when the decision carries no header.
-    void Carry(const swarm::core::RouteDecision<core::PacketHeader>& d,
+    /// Data trace when the decision carries no header; `life` is m_life from
+    /// before the core was asked.
+    void Carry(uint32_t life, const swarm::core::RouteDecision<core::PacketHeader>& d,
                const core::PacketHeader& in, Ptr<const Packet> payload, const Ipv4Header& header,
                int32_t iif, const UnicastForwardCallback& ucb, const LocalDeliverCallback& lcb,
                const ErrorCallback& ecb);
+    /// The smallest MTU of this node's interfaces that are up.
+    uint32_t SmallestMtu() const;
+    /// True when `p` with `header` fits the MTU of the interface ForwardData
+    /// sends it to `next` on.
+    bool FitsMtu(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address next) const;
+    /// `payload` and `header` as they are when they fit the MTU with Termite's
+    /// header on, else cut into IPv4 fragments that do (#98).
+    std::vector<std::pair<Ptr<const Packet>, Ipv4Header>> Fragments(Ptr<const Packet> payload,
+                                                                    const Ipv4Header& header) const;
+    /// ForwardData, or a drop through `ecb` when the packet is above the MTU
+    /// towards `next` (#98).
+    void Forward(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address next,
+                 const UnicastForwardCallback& ucb, const ErrorCallback& ecb);
     /// Promiscuous receive handler: frames addressed to other nodes.
     void Overhear(Ptr<NetDevice> device, Ptr<const Packet> frame, uint16_t protocol,
                   const Address& from, const Address& to, NetDevice::PacketType type);
+
+    /// How often this node went down (#92). A trace or an error callback may
+    /// take it down while a packet is carried out: code that compares this
+    /// with the value it began with sends nothing for the life that ended.
+    uint32_t m_life = 0;
 
     /// The core::Config the attributes name (#100); built in DoInitialize.
     core::Config MakeConfig() const;
@@ -186,6 +224,8 @@ private:
     /// The forwarding callback of the last data packet RouteInput handled,
     /// for resends after a MAC failure (#202).
     UnicastForwardCallback m_dataUcb;
+    /// The node's IPv4, kept so RouteInput does not look it up per packet (#42).
+    Ptr<Ipv4> m_ip;
 };
 
 }  // namespace termite

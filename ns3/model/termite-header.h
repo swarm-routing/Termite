@@ -26,11 +26,13 @@
 #include "termite-packet.h"
 
 #include "ns3/header.h"
+#include "ns3/ipv4-header.h"
 #include "ns3/packet.h"
 #include "ns3/ptr.h"
 
 #include <cstdint>
 #include <optional>
+#include <span>
 
 namespace ns3 {
 namespace termite {
@@ -63,19 +65,41 @@ private:
 /// IANA protocol number of UDP: the transport the header rides behind.
 inline constexpr uint8_t kUdpProtocol = 17;
 
+/// The `protocol` the functions below take for a packet with IPv4 header `ip`:
+/// its protocol, or 0 for a fragment that is not the first, which starts in
+/// the middle of the transport payload: Termite's header rides at its front
+/// (#98).
+inline uint8_t TransportOf(const Ipv4Header& ip) {
+    return ip.GetFragmentOffset() == 0 ? ip.GetProtocol() : 0;
+}
+
 /// The header of an IPv4 payload of `protocol` (after the UDP header for UDP;
 /// at the front otherwise), or nullopt when the kPacketWireSize bytes there
 /// are not one valid header (core::decodePacket's rules; a shorter payload is
 /// refused). The bytes after it are not read.
 std::optional<core::PacketHeader> ReadPacketHeader(Ptr<const Packet> p, uint8_t protocol);
 
+/// The same over the payload's first bytes (what follows the header may be
+/// missing).
+std::optional<core::PacketHeader> ReadPacketHeader(std::span<const uint8_t> payload,
+                                                   uint8_t protocol);
+
+/// The header of a whole IPv4 frame, its IPv4 header first: what the
+/// promiscuous handler reads on every frame it hears, so without a packet
+/// copy or an allocation (#42). nullopt too for bytes that are not an IPv4
+/// header, and for a later fragment whose bytes are not a data header for the
+/// frame's own destination.
+std::optional<core::PacketHeader> ReadFrameHeader(Ptr<const Packet> frame);
+
 /// A copy of `payload` (an IPv4 payload of `protocol`: transport header and
 /// data) carrying `h` where ReadPacketHeader looks for it; its tags come along.
+/// The UDP length grows by the header, so a first fragment still names its
+/// whole datagram's (#98).
 Ptr<Packet> AddPacketHeader(Ptr<const Packet> payload, uint8_t protocol,
                             const core::PacketHeader& h);
 
 /// A copy of `p` without the kPacketWireSize bytes of the header
-/// ReadPacketHeader accepted.
+/// ReadPacketHeader accepted, the UDP length back to what it was.
 Ptr<Packet> StripPacketHeader(Ptr<const Packet> p, uint8_t protocol);
 
 }  // namespace termite

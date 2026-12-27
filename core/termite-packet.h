@@ -77,6 +77,20 @@ struct PacketHeader {
     bool operator==(const PacketHeader&) const = default;
 };
 
+/// Writes the header's kPacketWireSize bytes with `w`, any of swarm-core's wire
+/// writers (swarm::core::WireFields): a FixedWireWriter or an adapter's own
+/// writer takes them without an allocation (#90).
+template <class Writer> void writePacket(const PacketHeader& header, Writer& w) {
+    w.version(kPacketWireVersion);
+    w.u8(static_cast<std::uint8_t>(header.type));
+    w.i32(header.source);
+    w.i32(header.destination);
+    w.i32(header.previousHop);
+    w.i32(header.nextHop);
+    w.u32(header.messageId);
+    w.u8(header.ttl);
+}
+
 /// Appends the header's kPacketWireSize bytes to `out`.
 void encodePacket(const PacketHeader& header, std::vector<std::uint8_t>& out);
 

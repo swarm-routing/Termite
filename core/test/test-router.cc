@@ -6,7 +6,11 @@
 
 #include "swarm-det-math.h"
 
+#include <algorithm>
 #include <cmath>
+#include <map>
+#include <set>
+#include <utility>
 
 namespace termite::core::test {
 
@@ -299,6 +303,59 @@ void TestPeriodicDecay(Checker& c) {
             "decayed columns go, a neighbour's once its row has gone");
     c.check(h.router.knows(2), "the live column stays");
     c.check(h.events.pending() == 1, "exactly one decay tick pending");
+}
+
+/// decay()'s one pass (#42) against the rule cell by cell: every cell aged by
+/// eq. 4.2 and clamped at the floor; then a neighbour whose row is all at the
+/// floor goes, and a column all at the floor unless it is a neighbour's.
+void TestDecayOnePass(Checker& c) {
+    int rowsGone = 0;
+    int columnsGone = 0;
+    for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+        Config cfg;
+        cfg.decayRate = 0.7;  // rows and columns empty within a few periods
+        Harness h(0, cfg, seed);
+        SeededRng pick(seed + 1000);
+        const double retain = swarm::core::det::exp(-cfg.decayRate);
+        for (std::uint32_t i = 0; i < 400; ++i) {
+            // Busy phases fill the table; in the quiet ones between them only
+            // neighbours 1 and 2 are heard, and the rest decays to the floor.
+            const bool quiet = (i / 25) % 2 == 1;
+            if (quiet ? i % 3 == 0 : i % 8 != 0) {
+                const NodeAddress from = 1 + pick.uniformInt(quiet ? 2 : 6);
+                h.router.onReceive(dataFrame(1 + pick.uniformInt(12), 99, from, 98, i));
+                continue;
+            }
+            const auto& t = h.router.table();
+            std::map<std::pair<NodeAddress, NodeAddress>, double> want;  // (neighbour, destination)
+            for (NodeAddress d : t.destinations())
+                for (const auto& e : t.entries(d))
+                    want[{e.neighbor, d}] = std::max(e.value * retain, cfg.pheromoneFloor);
+            std::set<NodeAddress> rows;
+            std::set<NodeAddress> columns;
+            for (const auto& [cell, value] : want) {
+                if (value <= cfg.pheromoneFloor) continue;
+                rows.insert(cell.first);
+                columns.insert(cell.second);
+            }
+            const std::size_t before = t.destinations().size();
+            const std::size_t neighbours = h.router.neighbors().size();
+            std::erase_if(want, [&](const auto& kv) {
+                const auto [n, d] = kv.first;
+                return rows.count(n) == 0 || (columns.count(d) == 0 && rows.count(d) == 0);
+            });
+            h.router.decay();
+            std::map<std::pair<NodeAddress, NodeAddress>, double> got;
+            for (NodeAddress d : t.destinations())
+                for (const auto& e : t.entries(d))
+                    got[{e.neighbor, d}] = e.value;
+            c.check(got == want, "every cell as the rule gives it, to the bit");
+            c.check(h.router.neighbors() == rows, "the neighbours with a live cell stay");
+            rowsGone += static_cast<int>(neighbours - rows.size());
+            columnsGone += static_cast<int>(before - t.destinations().size());
+        }
+    }
+    c.check(rowsGone > 20 && columnsGone > 20, "the runs remove rows and columns");
 }
 
 /// Fidelity "ch. 4: deterministic math" (#259): on by default; on routes eq.
