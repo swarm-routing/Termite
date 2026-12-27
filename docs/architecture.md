@@ -115,6 +115,14 @@ row, and `onUndelivered` picks another neighbour for the packet, or drops it.
 **Timers.** `Router::start` runs the decay every period, hellos while the table
 is empty, and one seed per seed period.
 
+**Node down and up.** A shutdown or a crash calls `Router::reset`, which
+forgets what the node learned and sends nothing; a start calls `Router::start`
+again, as on a fresh node.
+
+**A datagram above the MTU.** The source cuts it into IPv4 fragments before the
+header goes on, and each fragment is a packet of its own to the core
+(`fidelity.md`, "ch. 4: a datagram above the MTU").
+
 ## Wire format
 
 One fixed header of 23 bytes (`kPacketWireSize`), little-endian, the same for
@@ -132,7 +140,8 @@ data and control ([`core/termite-packet.h`](../core/termite-packet.h)):
 | 22 | TTL |
 
 On a data packet it rides right after the UDP header, or in front of any other
-transport header; a control packet is the header alone, as the UDP payload on
+transport header, and at the front of the IPv4 payload in a fragment that is
+not the first; a control packet is the header alone, as the UDP payload on
 port 5542. `decodePacket` refuses a wrong version, an unknown type, a short
 buffer and trailing bytes. A changed field or unit bumps the version byte
 (golden rule 3).

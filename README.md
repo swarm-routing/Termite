@@ -18,7 +18,7 @@ It is for researchers who compare ad-hoc routing protocols, and for anyone who w
 ## Status
 
 - **Released:** v0.2.0 (2026-12-23), the first release to clear the org's three gates: the [fidelity sheet](docs/fidelity.md), the delivery smoke on every pull request, and the anchor, which reproduces the dissertation's speed trend (§4.4) at a scaled field, under Amendment 1 of its pre-registration ([verdict](https://github.com/swarm-routing/Termite/issues/5#issuecomment-7540105464), [docs/fidelity.md](docs/fidelity.md) "Anchor of record"). v0.1.0 came before the gates: no number from it counts as a benchmark result.
-- **Works:** the ch. 4 data path, route requests and replies, hello, seed, and the resend of a packet whose next hop failed.
+- **Works:** the ch. 4 data path, route requests and replies, hello, seed, and the resend of a packet whose next hop failed; on `main` since v0.2.0, node shutdown, crash and restart, and datagrams above the MTU.
 - **Known cost:** Termite needs traffic in both directions. Only packets from a destination refresh the trail towards it, so one-way flows lose about half their packets even when no node moves: 53.44 % delivered on `static-mesh` against AODV's 94.64 % (v0.2.0, 20 seeds, swarm-routing/benchmarks#243). The cause and the split of the losses: [docs/fidelity.md](docs/fidelity.md#delivery-cost-under-one-way-traffic).
 - **Not yet:** the wire format and the `core/` API are not frozen; that is v1.0.0.
 
