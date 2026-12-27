@@ -192,11 +192,12 @@ public:
     /// message-ID counter stay (fidelity "ch. 4: message IDs across a
     /// restart"). start() begins again, with fresh phases.
     ///
-    /// The output port and the observer may call reset() and start() (a trace
-    /// that crashes or restarts the node): inside a call or a timer of this
-    /// router they take effect, in order, when it returns, so nothing is
-    /// cleared under a loop and no timer of the old life is left running. That
-    /// call still finishes: the decision it returns can be of the old life.
+    /// The output port and the observer may call reset(), or reset() and then
+    /// start(), from inside a call or a timer of this router (a trace that
+    /// crashes or restarts the node). When that call or timer ends, the old
+    /// state and timers are gone, and a start leaves one chain of each timer
+    /// (TestResetInsideCallback). It still finishes: the decision a call
+    /// returns can be of the old life.
     void reset();
 
     /// The local transport sends a data packet to `destination`. Unicast with

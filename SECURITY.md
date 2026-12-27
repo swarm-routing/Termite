@@ -33,11 +33,13 @@ fuzz tests in `core/test/test-packet-codec.cc`, the control-packet fuzz in
 - **Headers are not authenticated.** Any node in radio range can forge a
   source, a previous hop, a destination or a message ID, and nothing here
   detects it.
-- **A forged or replayed packet changes routing state.** Termite learns from
-  every packet, data included, received or overheard: each one the node has
-  not seen before deposits pheromone toward its claimed source, through its
-  claimed previous hop. The duplicate and deposit records stop a copy only
-  while they hold its message ID; they are not a replay defence.
+- **A forged or replayed packet can change routing state.** Termite learns
+  from packets of every type, data included, received or overheard. One that
+  names the node itself as its previous hop, no previous hop or source, or no
+  destination where its type needs one deposits nothing. Any other that is no
+  duplicate deposits pheromone toward its claimed source, through its claimed
+  previous hop. The duplicate and deposit records stop a copy only while they
+  hold its message ID; they are not a replay defence.
 
 Both follow from the published protocol. Secure variants are planned work
 (swarm-routing/.github#272), not a property of any release.
