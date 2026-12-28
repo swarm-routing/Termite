@@ -243,4 +243,77 @@ void TestReportReentry(Checker& c) {
             "with its cell, and no cell of another");
 }
 
+void TestReportReentryRandom(Checker& c) {
+    // Every report and every output call may call the router again, up to three
+    // deep, with a random packet, send, lost link, failed send, decay or
+    // restart. Nothing it walks or reads afterwards may be gone (ASan), and
+    // the table stays whole: a cell for each neighbour in each column.
+    struct Fuzz : swarm::core::IRouterObserver, IRouterOutput {
+        Fuzz(Router& router, std::uint64_t seed) : r(router), rng(seed) {}
+        Router& r;
+        SeededRng rng;
+        int depth = 0;
+        std::uint32_t id = 0;
+        std::set<std::string> from;  // the reports that called back
+        void act() {
+            const auto a = static_cast<NodeAddress>(1 + rng.uniformInt(6));
+            const auto b = static_cast<NodeAddress>(rng.uniformInt(9));
+            const auto n = static_cast<NodeAddress>(1 + rng.uniformInt(4));
+            const int kind = rng.uniformInt(16);
+            PacketHeader h = dataFrame(a, b, n, 0, ++id, 4);
+            if (kind < 5) {
+                r.onReceive(h);
+            } else if (kind < 8) {
+                h.type = static_cast<PacketType>(2 + rng.uniformInt(4));
+                r.onReceive(h);
+            } else if (kind < 11) {
+                r.originate(b);
+            } else if (kind < 12) {
+                r.onLinkLost(n);
+            } else if (kind < 13) {
+                r.onUndelivered(dataFrame(a, b, 0, n, ++id, 4), kInvalidAddress);
+            } else if (kind < 15) {
+                r.decay();
+            } else if (rng.uniformInt(4) == 0) {
+                r.reset();
+                r.start();
+            }
+        }
+        void report(const char* name) {
+            if (depth >= 3 || rng.uniformInt(3) != 0) return;
+            from.insert(name);
+            ++depth;
+            act();
+            --depth;
+        }
+        void onControlSent(std::uint8_t, bool, std::uint32_t) override { report("sent"); }
+        void onControlReceived(std::uint8_t, std::uint32_t) override { report("received"); }
+        void onRouteChanged(NodeAddress, NodeAddress, bool) override { report("route"); }
+        void onDataDecision(NodeAddress, RouteAction) override { report("decision"); }
+        void onStateSize(std::uint32_t, std::uint32_t) override { report("state"); }
+        void sendControl(const Decision&) override { report("output"); }
+        void release(NodeAddress, const std::vector<Decision>&) override { report("release"); }
+        void discard(NodeAddress, std::size_t) override { report("discard"); }
+    };
+    std::set<std::string> from;
+    bool whole = true;
+    for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+        Harness h(0, {}, seed);
+        Fuzz f(h.router, seed + 100);
+        h.router.setObserver(&f);
+        h.router.setOutput(&f);
+        h.router.start();
+        for (int i = 1; i <= 200; ++i) {
+            f.act();
+            h.events.runUntil(0.05 * i);
+            const auto& table = h.router.table();
+            whole =
+                whole && table.size() == table.destinations().size() * h.router.neighbors().size();
+        }
+        from.merge(f.from);
+    }
+    c.check(whole, "the table has a cell for each neighbour in each column, and no other");
+    c.check(from.size() == 8, "every report and output call called back");
+}
+
 }  // namespace termite::core::test

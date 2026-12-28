@@ -25,8 +25,15 @@ calling the router again from inside a report. So a report goes out only after
 the change it describes is complete: the router finishes writing the table and
 the neighbour set, then sends the `onRouteChanged` events, in the order of the
 changes. No report leaves from inside a walk over the router's own state
-(#368, `TestReportReentry`). A sink that acts on an event therefore sees the table
+(#368, `TestReportReentry`, and at random from every report
+and output call `TestReportReentryRandom`). A sink that acts on an event therefore sees the table
 after the whole change, not after the one cell the event names.
+
+The decision a call returns can be out of date by then. If a report sent while
+`originate` or `onReceive` runs makes the router release the packet that call
+is holding, `release` comes first and the call still returns Queue. The ns-3
+adapter then defers a packet the core no longer holds. A sink that needs to send
+or deliver a packet should schedule it instead.
 
 ## How the pheromone is counted
 

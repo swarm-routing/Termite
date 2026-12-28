@@ -10,7 +10,7 @@ namespace termite::core::test {
 
 namespace {
 
-constexpr std::array<NamedTest, 40> kTests{{
+constexpr std::array<NamedTest, 41> kTests{{
     {"header codec: roundtrip", TestPacketRoundtrip},
     {"header codec: the decoder fails closed", TestPacketDecoderFailsClosed},
     {"header codec: seeded fuzz", TestPacketFuzz},
@@ -51,6 +51,7 @@ constexpr std::array<NamedTest, 40> kTests{{
     {"observer: pheromone entries appear and disappear", TestObserverRouteChanges},
     {"observer: read-only, same run with and without", TestObserverIsReadOnly},
     {"observer: a report may call the router again", TestReportReentry},
+    {"observer: any report may call the router again, at random", TestReportReentryRandom},
 }};
 
 }  // namespace

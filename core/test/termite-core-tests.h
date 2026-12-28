@@ -53,6 +53,7 @@ void TestObserverCallbacks(Checker& c);
 void TestObserverRouteChanges(Checker& c);
 void TestObserverIsReadOnly(Checker& c);
 void TestReportReentry(Checker& c);
+void TestReportReentryRandom(Checker& c);
 
 /// The 3 x 3 grid run of test-network.cc with `obs` on every node (may be null).
 std::vector<std::string> RunObservedGrid(std::uint64_t seed, swarm::core::IRouterObserver* obs);
