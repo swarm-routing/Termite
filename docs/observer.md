@@ -20,20 +20,29 @@ and compares the traces).
 
 ## Calling the router from a report
 
-An observer should only read, but a trace sink or the output port can end up
-calling the router again from inside a report. So a report goes out only after
-the change it describes is complete: the router finishes writing the table and
-the neighbour set, then sends the `onRouteChanged` events, in the order of the
-changes. No report leaves from inside a walk over the router's own state
-(#368, `TestReportReentry`, and at random from every report
-and output call `TestReportReentryRandom`). A sink that acts on an event therefore sees the table
-after the whole change, not after the one cell the event names.
+A sink must not call the router from inside a report: an observer only reads.
+One that needs to send or deliver a packet, or to take a link down, schedules
+it instead. The exception is the node's lifecycle: a sink may call `Shutdown`,
+`Crash` and `Start` directly (`Router::reset` and `Router::start` in the core).
+They take effect when the call that reported ends. A packet reported in that
+call is not sent, also when the node is up again at once
+(`DownFromSinkTestCase` in the ns-3 suite, for each of the five trace sources).
 
-The decision a call returns can be out of date by then. If a report sent while
-`originate` or `onReceive` runs makes the router release the packet that call
-is holding, `release` comes first and the call still returns Queue. The ns-3
-adapter then defers a packet the core no longer holds. A sink that needs to send
-or deliver a packet should schedule it instead.
+If a sink makes another call anyway, memory and the table stay sound. A report
+goes out only after the change it describes is complete: the router finishes
+writing the table and the neighbour set, then sends the `onRouteChanged`
+events, in the order of the changes. No report leaves from inside a walk over
+the router's own state (#368; `TestReportReentry`, and at random from every
+report and output call `TestReportReentryRandom`). Two things do not hold then
+(#370):
+
+- The events of nested changes are not an ordered record. The nested call's
+  events come before the rest of the outer batch, so the last event about a
+  cell can say the opposite of what the table holds.
+- The decision a call returns can be out of date. If the nested call makes the
+  router release the packet that `originate` or `onReceive` is holding,
+  `release` comes first and the call still returns Queue. The ns-3 adapter then
+  defers a packet the core no longer holds.
 
 ## How the pheromone is counted
 

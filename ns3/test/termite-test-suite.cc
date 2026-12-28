@@ -1766,6 +1766,117 @@ private:
     Ptr<ns3::termite::RoutingProtocol> m_proto;
 };
 
+/// swarm-adapter-ns3 lets a trace sink call Shutdown, Crash and Start: the core
+/// that reports is then still at work (#370). On the chain 0 - 1 - 2, one node
+/// goes down at its first or second report of each trace source, and is up
+/// again from the same sink or 0.5 s later. Nothing of the old life is sent or
+/// kept, and delivery resumes.
+class DownFromSinkTestCase : public TestCase {
+public:
+    DownFromSinkTestCase() : TestCase("lifecycle: a trace sink may take its node down and up") {}
+
+private:
+    struct Run {
+        std::string on;   ///< the trace source
+        uint32_t node;    ///< whose
+        uint32_t report;  ///< its how-many-th report takes the node down
+        double downFor;   ///< seconds; 0: up again from the same sink
+        SwarmLifecycleOp op;
+        uint8_t kind = 0;  ///< count only control of this kind; 0: any
+        Net* net = nullptr;
+        uint32_t seen = 0;
+        double at = -1;          ///< when the node went down (s)
+        bool knew = false;       ///< it holds a route when the instant ends
+        uint32_t sent = 0;       ///< UDP packets it sent in that instant, once down
+        uint32_t delivered = 0;  ///< at node 2, by the time it was up again
+    };
+
+    static void Report(Run* r) {
+        if (++r->seen != r->report) return;
+        r->at = Simulator::Now().GetSeconds();
+        const auto proto = PeekPointer(r->net->Proto(r->node));
+        if (r->op == SwarmLifecycleOp::Crash) {
+            proto->Crash();
+        } else {
+            proto->Shutdown();
+        }
+        Simulator::ScheduleNow([r] {
+            for (uint32_t d = 0; d < r->net->Size(); ++d)
+                r->knew = r->knew || r->net->Knows(r->node, d);
+        });
+        Simulator::Schedule(Seconds(r->downFor), [r] { r->delivered = r->net->received[2]; });
+        if (r->downFor > 0) {
+            Simulator::Schedule(Seconds(r->downFor), [proto] { proto->Start(); });
+        } else {
+            proto->Start();
+        }
+    }
+    static void Route(Run* r, Ipv4Address, Ipv4Address, bool) { Report(r); }
+    static void Decided(Run* r, Ipv4Address, swarm::core::RouteAction) { Report(r); }
+    static void Size(Run* r, uint32_t, uint32_t) { Report(r); }
+    static void Sent(Run* r, uint8_t kind, bool, uint32_t) {
+        if (r->kind == 0 || r->kind == kind) Report(r);
+    }
+    static void Heard(Run* r, uint8_t kind, uint32_t) {
+        if (r->kind == 0 || r->kind == kind) Report(r);
+    }
+    /// UDP only (Termite's data and control): IPv4 answers a lost packet with ICMP.
+    static void Tx(Run* r, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t) {
+        if (r->at != Simulator::Now().GetSeconds()) return;
+        Ipv4Header ip;
+        p->PeekHeader(ip);
+        if (ip.GetProtocol() == kUdp) ++r->sent;
+    }
+
+    static void Connect(Run& r) {
+        auto p = r.net->Proto(r.node);
+        if (r.on == "RouteChanged")
+            p->TraceConnectWithoutContext(r.on, MakeBoundCallback(&Route, &r));
+        if (r.on == "DataDecision")
+            p->TraceConnectWithoutContext(r.on, MakeBoundCallback(&Decided, &r));
+        if (r.on == "StateSize") p->TraceConnectWithoutContext(r.on, MakeBoundCallback(&Size, &r));
+        if (r.on == "ControlTx") p->TraceConnectWithoutContext(r.on, MakeBoundCallback(&Sent, &r));
+        if (r.on == "ControlRx") p->TraceConnectWithoutContext(r.on, MakeBoundCallback(&Heard, &r));
+        r.net->L3(r.node)->TraceConnectWithoutContext("Tx", MakeBoundCallback(&Tx, &r));
+    }
+
+    void Check(Run r) {
+        // Seeds every 5 s: a relay that restarted and heard only one side
+        // finds the other by them.
+        Net net({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}}, 1, "10.1.1.0", "0.0.0.1", false,
+                [](TermiteHelper& h) { h.Set("SeedPeriod", DoubleValue(5.0)); });
+        r.net = &net;
+        Connect(r);
+        net.Send(1.0, 0.25, 60, 0, net.Addr(2));
+        net.Run(17.0);
+        const std::string what = r.on + " report " + std::to_string(r.report) + " of kind " +
+                                 std::to_string(r.kind) + " at node " + std::to_string(r.node) +
+                                 ": ";
+        NS_TEST_EXPECT_MSG_GT_OR_EQ(r.at, 0.0, what << "the node went down");
+        NS_TEST_EXPECT_MSG_EQ(r.knew, false, what << "no route is left");
+        NS_TEST_EXPECT_MSG_EQ(r.sent, 0u, what << "nothing of the old life is sent");
+        NS_TEST_EXPECT_MSG_GT(net.received[2], r.delivered + 10, what << "delivery resumes");
+    }
+
+    void DoRun() override {
+        for (const std::string on :
+             {"RouteChanged", "DataDecision", "StateSize", "ControlTx", "ControlRx"}) {
+            for (const uint32_t node : {0u, 1u, 2u}) {  // source, relay, destination
+                const auto op =
+                    node % 2 == 0 ? SwarmLifecycleOp::Crash : SwarmLifecycleOp::Shutdown;
+                Check({on, node, 1, 0.0, op});
+                Check({on, node, 2, 0.5, op});
+            }
+        }
+        // The relay's own seed, the RREP it answers with, and the RREQ it hears.
+        using ::termite::core::PacketType;
+        const auto kind = [](PacketType t) { return static_cast<uint8_t>(t); };
+        Check({"ControlTx", 1, 1, 0.0, SwarmLifecycleOp::Crash, kind(PacketType::Seed)});
+        Check({"ControlTx", 1, 1, 0.0, SwarmLifecycleOp::Crash, kind(PacketType::RouteReply)});
+        Check({"ControlRx", 1, 1, 0.0, SwarmLifecycleOp::Crash, kind(PacketType::RouteRequest)});
+    }
+};
+
 class DeterminismTestCase : public TestCase {
 public:
     DeterminismTestCase()
@@ -2068,6 +2179,7 @@ public:
         AddTestCase(new NodeStartsLateTestCase, TestCase::Duration::QUICK);
         AddTestCase(new CrashInReleaseTestCase(false), TestCase::Duration::QUICK);
         AddTestCase(new CrashInReleaseTestCase(true), TestCase::Duration::QUICK);
+        AddTestCase(new DownFromSinkTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DeterminismTestCase, TestCase::Duration::QUICK);
         AddTestCase(new AttributeDefaultsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new AttributeInvalidTestCase, TestCase::Duration::QUICK);

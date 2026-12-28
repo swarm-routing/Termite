@@ -162,8 +162,7 @@ void Router::helloTick(std::uint64_t run) {
     hello.previousHop = self_;
     hello.messageId = nextMessageId();
     hello.ttl = 1;
-    reportControlSent(PacketType::Hello, true);
-    if (output_) output_->sendControl(Decision::broadcast(hello));
+    send(Decision::broadcast(hello));
     helloTimer_ = timers_.scheduleCancellable(config_.helloPeriod,
                                               [this, alive = std::weak_ptr<char>(alive_), run] {
                                                   if (alive.expired()) return;
@@ -191,8 +190,7 @@ void Router::replyHello(NodeAddress to) {
                          reply.nextHop = to;
                          reply.messageId = nextMessageId();
                          reply.ttl = 1;
-                         reportControlSent(PacketType::Hello);
-                         output_->sendControl(Decision::unicast(to, reply));
+                         send(Decision::unicast(to, reply));
                      });
 }
 
@@ -218,8 +216,7 @@ void Router::seed() {
     s.ttl = config_.seedTtl;
     const Decision d = walk(s, kInvalidAddress);
     if (d.action != RouteAction::Unicast) return;
-    reportControlSent(PacketType::Seed);
-    output_->sendControl(d);
+    send(d);
 }
 
 void Router::scheduleDecay() {
@@ -432,8 +429,7 @@ void Router::request(NodeAddress destination) {
         rreq.ttl = config_.rreqTtl;
         const Decision d = walk(rreq, kInvalidAddress);
         if (d.action != RouteAction::Unicast) continue;
-        reportControlSent(PacketType::RouteRequest);
-        if (output_) output_->sendControl(d);
+        send(d);
     }
 }
 
@@ -481,6 +477,14 @@ void Router::onRequestTimeout(NodeAddress destination, std::uint64_t generation)
 void Router::reportControlSent(PacketType type, bool broadcast) {
     if (observer_)
         observer_->onControlSent(static_cast<std::uint8_t>(type), broadcast, kPacketWireSize);
+}
+
+void Router::send(const Decision& d) {
+    if (!d.message) return;
+    reportControlSent(d.message->type, d.action == RouteAction::Broadcast);
+    // The report may have taken the node down (reset): then nothing leaves,
+    // also when it is up again already (#370).
+    if (output_ && !resetPending_) output_->sendControl(d);
 }
 
 Decision Router::forward(PacketHeader header, NodeAddress arrival,

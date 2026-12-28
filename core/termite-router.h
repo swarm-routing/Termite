@@ -306,6 +306,9 @@ private:
     std::uint32_t nextMessageId();
     /// onControlSent for a RREQ or RREP this node sends (docs/observer.md).
     void reportControlSent(PacketType type, bool broadcast = false);
+    /// Reports a control packet of this node's own (Unicast or Broadcast, with
+    /// its header) and hands it to the output port.
+    void send(const Decision& d);
     /// Starts a run of hellos unless one is running (#201): the first after
     /// U[0, helloPhase), then one every hello period while the table is empty.
     void startHello();
