@@ -21,10 +21,14 @@ and compares the traces).
 ## Calling the router from a report
 
 A sink must not call the router from inside a report: an observer only reads.
-One that needs to send or deliver a packet, or to take a link or the node down,
-schedules it instead.
+One that needs to send or deliver a packet, or to take a link down, schedules
+it instead. The exception is the node's lifecycle: a sink may call `Shutdown`,
+`Crash` and `Start` directly (`Router::reset` and `Router::start` in the core).
+They take effect when the call that reported ends. A packet reported in that
+call is not sent, also when the node is up again at once
+(`DownFromSinkTestCase` in the ns-3 suite, for each of the five trace sources).
 
-If a sink calls the router anyway, memory and the table stay sound. A report
+If a sink makes another call anyway, memory and the table stay sound. A report
 goes out only after the change it describes is complete: the router finishes
 writing the table and the neighbour set, then sends the `onRouteChanged`
 events, in the order of the changes. No report leaves from inside a walk over
