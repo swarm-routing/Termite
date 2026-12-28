@@ -254,17 +254,21 @@ void TestReportReentryRandom(Checker& c) {
         SeededRng rng;
         int depth = 0;
         std::uint32_t id = 0;
+        PacketHeader sent;           // the last packet the router sent on
         std::set<std::string> from;  // the reports that called back
         void act() {
             const auto a = static_cast<NodeAddress>(1 + rng.uniformInt(6));
             const auto b = static_cast<NodeAddress>(rng.uniformInt(9));
             const auto n = static_cast<NodeAddress>(1 + rng.uniformInt(4));
-            const int kind = rng.uniformInt(16);
-            PacketHeader h = dataFrame(a, b, n, 0, ++id, 4);
+            const int kind = rng.uniformInt(17);
+            const auto ttl = static_cast<std::uint8_t>(rng.uniformInt(5));
+            PacketHeader h = dataFrame(a, b, n, 0, ++id, ttl);
             if (kind < 5) {
-                r.onReceive(h);
+                if (const auto d = r.onReceive(h); d.action == RouteAction::Unicast)
+                    sent = *d.message;
             } else if (kind < 8) {
                 h.type = static_cast<PacketType>(2 + rng.uniformInt(4));
+                if (h.type == PacketType::Hello) h.nextHop = kInvalidAddress;
                 r.onReceive(h);
             } else if (kind < 11) {
                 r.originate(b);
@@ -273,7 +277,15 @@ void TestReportReentryRandom(Checker& c) {
             } else if (kind < 13) {
                 r.onUndelivered(dataFrame(a, b, 0, n, ++id, 4), kInvalidAddress);
             } else if (kind < 15) {
-                r.decay();
+                // Up to 30 periods: a row nothing refreshes decays to the
+                // floor and goes in about 22.
+                for (int i = rng.uniformInt(30); i >= 0; --i)
+                    r.decay();
+            } else if (kind < 16) {
+                // The next hop bounces the last packet back.
+                h = sent;
+                std::swap(h.previousHop, h.nextHop);
+                r.onReceive(h);
             } else if (rng.uniformInt(4) == 0) {
                 r.reset();
                 r.start();
@@ -298,7 +310,9 @@ void TestReportReentryRandom(Checker& c) {
     std::set<std::string> from;
     bool whole = true;
     for (std::uint64_t seed = 1; seed <= 20; ++seed) {
-        Harness h(0, {}, seed);
+        Config config;
+        config.deadEndBounce = seed % 2 == 0;
+        Harness h(0, config, seed);
         Fuzz f(h.router, seed + 100);
         h.router.setObserver(&f);
         h.router.setOutput(&f);
