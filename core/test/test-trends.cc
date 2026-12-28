@@ -44,6 +44,12 @@ using termite::core::test::Checker;
 
 namespace {
 
+/// FNV-1a, as swarm-core's testbench digest.
+struct Fnv {
+    void add(std::uint8_t byte) { value = (value ^ byte) * 0x100000001B3ull; }
+    std::uint64_t value = 0xCBF29CE484222325ull;
+};
+
 class BenchNode : public tb::INodeAdapter<PacketHeader>, public termite::core::IRouterOutput {
 public:
     BenchNode(tb::NodePorts<PacketHeader>& ports, const Config& config, bool linkMonitor)
@@ -55,6 +61,10 @@ public:
     void start() override { router_.start(); }
 
     void receive(NodeAddress from, const PacketHeader& h) override {
+        std::vector<std::uint8_t> wire;
+        termite::core::encodePacket(h, wire);
+        for (const std::uint8_t byte : wire)
+            headers.add(byte);
         const bool addressedData = h.type == PacketType::Data && h.nextHop == ports_.address();
         if (addressedData) arrival_.insert_or_assign(keyOf(h), from);
         const Decision d = router_.onReceive(h);
@@ -84,6 +94,7 @@ public:
     const Router& router() const { return router_; }
 
     int delivered = 0;                   ///< data packets that ended here
+    Fnv headers;                         ///< the wire bytes of every header received, in order
     std::map<PacketKey, int> sentData;   ///< transmissions of each data packet by this node
     std::map<NodeAddress, int> dataVia;  ///< data transmissions to each next hop
 
@@ -122,6 +133,16 @@ struct Bench {
     void flow(NodeAddress from, NodeAddress to, Time first, Time last, Time interval) {
         for (int i = 0; first + i * interval < last; ++i)
             net.at(first + i * interval, [this, from, to] { node(from).send(to); });
+    }
+    /// The headers every node received. The net's own digest covers each
+    /// frame's time, endpoints and type, not what its header says.
+    std::uint64_t headerDigest() {
+        Fnv all;
+        for (std::size_t a = 0; a < net.size(); ++a)
+            for (int i = 0; i < 8; ++i)
+                all.add(static_cast<std::uint8_t>(node(static_cast<NodeAddress>(a)).headers.value >>
+                                                  (8 * i)));
+        return all.value;
     }
     /// Transmissions of each data packet, all nodes.
     std::map<PacketKey, int> transmissions() {
@@ -279,16 +300,31 @@ void freshNetworkDelivers(Checker& c) {
 }
 
 void deterministic(Checker& c) {
-    const auto digest = [](std::uint64_t seed) {
-        Bench b(grid(4), seed);
+    struct Digests {
+        std::uint64_t events, headers;
+    };
+    const auto digest = [](std::uint64_t seed, const Config& config = {}) {
+        Bench b(grid(4), seed, config);
         b.flow(0, 15, 2.0, 12.0, 0.25);
         b.flow(15, 0, 2.1, 12.0, 0.25);
         b.net.linkAt(6.0, 0, 1, false);
         b.net.run(40.0);
-        return b.net.digest();
+        return Digests{b.net.digest(), b.headerDigest()};
     };
-    c.check(digest(1) == digest(1), "the same seed gives the same digest");
-    c.check(digest(1) != digest(2), "another seed another");
+    const Digests one = digest(1);
+    const Digests again = digest(1);
+    c.check(one.events == again.events, "the same seed gives the same events");
+    c.check(one.headers == again.headers, "and the same bytes in every header");
+    const Digests two = digest(2);
+    c.check(one.events != two.events && one.headers != two.headers, "another seed others");
+
+    // A data TTL one higher expires nowhere here, so every frame goes out at
+    // the same time between the same nodes: only the header digest sees it.
+    Config longer;
+    ++longer.dataTtl;
+    const Digests ttl = digest(1, longer);
+    c.check(ttl.events == one.events, "a TTL that never runs out changes no event");
+    c.check(ttl.headers != one.headers, "but the header digest tells the runs apart");
 }
 
 }  // namespace
