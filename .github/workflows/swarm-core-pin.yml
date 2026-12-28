@@ -21,4 +21,4 @@ permissions:
 
 jobs:
   swarm-core:
-    uses: swarm-routing/.github/.github/workflows/reusable-swarm-core-pin.yml@6db211b226a491514c06b05f4fe65900bd0d3c75 # main@2026-12-28
+    uses: swarm-routing/.github/.github/workflows/reusable-swarm-core-pin.yml@ce4e26404fb39608c51fa7db4e753c7478958c49 # main@2026-12-28
