@@ -144,7 +144,10 @@ run `devcontainer up --workspace-folder .`. It starts from
 is beside the pin in `devcontainer.json`). `post-create.sh` clones the
 `dependencies:` of `.github/workflows/ns3.yml` (swarm-adapter-ns3 and
 sim-tools) beside this checkout at their tags, builds `termite` with them on
-the image's ns-3 tree, and runs its suite, `core/`'s tests included. The tree
+the image's ns-3 tree, and runs its suite, `core/`'s tests included. A checkout
+of theirs already there is built as it is, and the script says at the end when
+it is not at the tag CI uses. Building runs that checkout's code with write
+access to your workspace, so keep only checkouts you trust there. The tree
 links to your checkout, so after an edit
 `./ns3 build && ./test.py -n -s termite` in `/opt/ns-3` compiles only what
 changed, and `./ns3 run "termite-grid --seed=1"` runs the example.
