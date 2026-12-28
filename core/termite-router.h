@@ -324,18 +324,28 @@ private:
     Decision receive(const PacketHeader& header);
     /// Reports a data decision (docs/observer.md) and returns it.
     Decision observed(const PacketHeader& header, Decision d);
-    /// The table writes, each reporting an entry that appears or disappears
-    /// (onRouteChanged) so the observer sees every change.
-    bool setCell(NodeAddress dest, NodeAddress neighbor, double value);
-    void eraseNeighborCells(NodeAddress neighbor);
-    void eraseColumn(NodeAddress dest);
+    /// A table entry that appeared or disappeared.
+    struct RouteChange {
+        NodeAddress dest;
+        NodeAddress neighbor;
+        bool added;
+    };
+    using RouteChanges = std::vector<RouteChange>;
+    /// The table writes, each noting an entry that appears or disappears in
+    /// `changes`. The caller reports them (onRouteChanged, in this order) once
+    /// the table and the neighbours are whole again: a report may call the
+    /// router, so none goes out from inside a walk over either.
+    void setCell(NodeAddress dest, NodeAddress neighbor, double value, RouteChanges& changes);
+    void eraseNeighborCells(NodeAddress neighbor, RouteChanges& changes);
+    void eraseColumn(NodeAddress dest, RouteChanges& changes);
+    void report(const RouteChanges& changes);
     /// onStateSize when the entry count differs from the last report.
     void reportState();
     /// Eq. 4.1 once per packet per node: P(previousHop, source) += γc.
     /// True when this packet was new here (the deposited-ID record).
     bool depositOnce(const PacketHeader& header);
-    bool addNeighbor(NodeAddress neighbor);
-    bool addColumn(NodeAddress destination);
+    bool addNeighbor(NodeAddress neighbor, RouteChanges& changes);
+    bool addColumn(NodeAddress destination, RouteChanges& changes);
     void scheduleDecay();
 
     NodeAddress self_;

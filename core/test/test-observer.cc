@@ -7,6 +7,8 @@
 #include "termite-core-tests.h"
 
 #include <algorithm>
+#include <functional>
+#include <utility>
 
 namespace termite::core::test {
 
@@ -153,6 +155,92 @@ void TestObserverIsReadOnly(Checker& c) {
             "and the observer did see the run");
     // A second, differently seeded run still differs: the check has power.
     c.check(RunObservedGrid(6, nullptr) != without, "another seed: another trace");
+}
+
+void TestReportReentry(Checker& c) {
+    // A trace sink or the output port may call the router again from inside a
+    // report. Each case gave a wrong table or never returned while reports
+    // went out in the middle of a walk over the router's own state (#368).
+    struct Reenter : Recorder, IRouterOutput {
+        std::function<void(const Route&)> onRoute;
+        std::function<void()> onDecision, onRelease;
+        std::vector<NodeAddress> released;
+        void onRouteChanged(NodeAddress d, NodeAddress n, bool added) override {
+            Recorder::onRouteChanged(d, n, added);
+            if (onRoute) onRoute({d, n, added});
+        }
+        void onDataDecision(NodeAddress d, RouteAction a) override {
+            Recorder::onDataDecision(d, a);
+            if (auto call = std::exchange(onDecision, nullptr)) call();
+        }
+        void sendControl(const Decision&) override {}
+        void release(NodeAddress d, const std::vector<Decision>&) override {
+            released.push_back(d);
+            if (auto call = std::exchange(onRelease, nullptr)) call();
+        }
+        void discard(NodeAddress, std::size_t) override {}
+    };
+    const auto connect = [](Harness& h, Reenter& r) {
+        h.router.setObserver(&r);
+        h.router.setOutput(&r);
+    };
+
+    // A new column (source 8), then a new neighbour (4): each report of a new
+    // cell loses the link it names, under the walk over the neighbours.
+    for (const PacketHeader& first : {dataFrame(8, 0, 1, 0, 9), dataFrame(4, 0, 4, 0, 9)}) {
+        Harness h(0);
+        Reenter r;
+        connect(h, r);
+        for (NodeAddress n : {1u, 2u, 3u})
+            h.router.onReceive(dataFrame(n, 0, n, 0, 1));
+        r.onRoute = [&](const Recorder::Route& change) {
+            if (change.added) h.router.onLinkLost(change.next);
+        };
+        c.check(h.router.onReceive(first).action == RouteAction::Deliver, "the packet arrives");
+        c.check(h.router.neighbors().empty() && h.router.table().empty(),
+                "every link a report named is lost, and its cells with it");
+    }
+
+    // One packet makes two pending destinations known. The first release, or
+    // the first decision about a held packet, hears another packet, which
+    // releases the second.
+    for (const bool fromRelease : {true, false}) {
+        Harness h(0);
+        Reenter r;
+        connect(h, r);
+        h.router.onReceive(dataFrame(1, 0, 1, 0, 1));
+        c.check(h.router.originate(8).action == RouteAction::Queue &&
+                    h.router.originate(9).action == RouteAction::Queue,
+                "two destinations pend");
+        const auto hear = [&] { h.router.onReceive(dataFrame(1, 0, 1, 0, 2)); };
+        // The arrival's own deposit reports no decision before the release.
+        (fromRelease ? r.onRelease : r.onDecision) = hear;
+        h.router.onReceive(dataFrame(8, 0, 9, 0, 3));
+        std::ranges::sort(r.released);
+        c.check(r.released == std::vector<NodeAddress>{8, 9}, "each is released once");
+        c.check(h.router.held() == 0 && !h.router.requesting(8) && !h.router.requesting(9),
+                "and nothing is left held");
+    }
+
+    // Decay removes two rows at the floor; the report of the first hears the
+    // second neighbour, whose row must then stay.
+    Harness h(0);
+    Reenter r;
+    connect(h, r);
+    h.router.onReceive(dataFrame(1, 0, 1, 0, 1));
+    h.router.onReceive(dataFrame(2, 0, 2, 0, 1));
+    bool heard = false;
+    r.onRoute = [&](const Recorder::Route& change) {
+        if (change.added || heard) return;
+        heard = true;
+        h.router.onReceive(dataFrame(2, 0, 2, 0, 2));
+    };
+    for (int i = 0; i < 100 && !heard; ++i)
+        h.router.decay();
+    c.check(heard, "the rows decay to the floor");
+    c.check(h.router.neighbors() == std::set<NodeAddress>{2}, "the neighbour just heard stays");
+    c.check(h.router.table().size() == 1 && h.router.table().get(2, 2) > Config{}.pheromoneFloor,
+            "with its cell, and no cell of another");
 }
 
 }  // namespace termite::core::test

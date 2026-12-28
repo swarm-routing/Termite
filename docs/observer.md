@@ -18,6 +18,16 @@ and compares the traces).
 | `onDataDecision(dest, action)` | each data packet originated or received: Unicast (forwarded), Queue (held for a route request), Drop, Deliver; and each held packet again when it is released (Unicast or Drop); and a data packet its next hop could not receive, again when it is resent or dropped (`onUndelivered`, #202). A held packet dropped at the rreq timeout is reported to the output port (`IRouterOutput::discard`), not here | an overheard frame (`None`) and control packets are not data decisions |
 | `onStateSize(entries, bytes)` | after `onReceive`, `decay` and `onLinkLost`, when the cell count changed | `bytes = entries * kStateBytesPerEntry` (16: two addresses and a double) |
 
+## Calling the router from a report
+
+An observer should only read, but a trace sink or the output port can end up
+calling the router again from inside a report. So a report goes out only after
+the change it describes is complete: the router finishes writing the table and
+the neighbour set, then sends the `onRouteChanged` events, in the order of the
+changes. No report leaves from inside a walk over the router's own state
+(#368, `TestReportReentry`). A sink that acts on an event therefore sees the table
+after the whole change, not after the one cell the event names.
+
 ## How the pheromone is counted
 
 Termite's state rides inside **data** packets: the header of a data packet
