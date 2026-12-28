@@ -93,7 +93,7 @@ docker run --rm -v "$PWD:/src/termite:ro" -v "$PWD/../swarm-adapter-ns3:/src/swa
 | What | Command | CI |
 | --- | --- | --- |
 | `core/` unit tests | `make core-test VCPKG_ROOT=/path/to/vcpkg` | `core` (core.yml) |
-| `core/` under ASan + UBSan | `cmake -S core -B build/sanitized -DCMAKE_BUILD_TYPE=Debug -DTERMITE_CORE_SANITIZE=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" && cmake --build build/sanitized -j && ctest --test-dir build/sanitized --output-on-failure` | `core` |
+| `core/` under ASan + UBSan | `cmake -S core -B build/sanitized -DCMAKE_BUILD_TYPE=Debug -DTERMITE_CORE_SANITIZE=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" && cmake --build build/sanitized -j && ctest --test-dir build/sanitized --output-on-failure --no-tests=error` | `core` |
 | `core/` tests, then the ns-3 suites (`test.py -s termite` and swarm-core's), strict warnings as errors | `make test VCPKG_ROOT=/path/to/vcpkg` | `ci / ns-latest debug` |
 | the same on the sanitized image | `make test VCPKG_ROOT=/path/to/vcpkg NS3_IMAGE=ghcr.io/swarm-routing/ns3-dev:latest-sanitized` | `ci / ns-latest sanitized` |
 
