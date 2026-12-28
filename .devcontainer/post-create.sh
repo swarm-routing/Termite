@@ -19,15 +19,15 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 workflow=$(grep -l 'uses: .*/reusable-ns3-ci\.yml@' .github/workflows/*.yml | head -n 1)
 [ -n "$workflow" ] || { echo "post-create: no workflow calls reusable-ns3-ci.yml" >&2; exit 1; }
 
-# the value of a `key:` in the workflow: one line, or the lines of a `|` block
+# the value of a `key:` in the workflow: one line, or the lines of a `|`, `|-` or `|+` block
 value() {
   awk -v key="$1:" '
     block && NF { match($0, /^ */); if (RLENGTH <= indent) exit; print $1; next }
-    $1 == key && $2 == "|" { match($0, /^ */); indent = RLENGTH; block = 1; next }
+    $1 == key && $2 ~ /^[|][-+]?$/ { match($0, /^ */); indent = RLENGTH; block = 1; next }
     $1 == key { for (i = 2; i <= NF && $i !~ /^#/; i++) print $i; exit }' "$workflow"
 }
 
-dirs=() own=() suites=()
+dirs=() own=() suites=() notes=()
 for dep in $(value dependencies); do  # name=owner/repo@tag[:subdirectory]
   name=${dep%%=*} spec=${dep#*=}
   repo=${spec%%@*} ref=${spec#*@} sub=.
@@ -54,6 +54,11 @@ for dep in $(value dependencies); do  # name=owner/repo@tag[:subdirectory]
         ;;
     esac
     echo ">> $name: using the checkout at $dir as it is (CI builds on $ref)"
+    # as the Makefile: say so when the build is not the one CI makes
+    if ! { [ -e "$dir/.git" ] &&
+      git -c safe.directory='*' -C "$dir" tag --points-at HEAD | grep -qxF -- "$ref"; }; then
+      notes+=("post-create: $dir is not at $ref ($workflow's tag): built on it as it is")
+    fi
   else
     echo ">> $name: cloning $repo $ref into $dir"
     git -c advice.detachedHead=false clone -q --depth 1 --branch "$ref" "https://github.com/$repo" "$dir"
@@ -80,3 +85,5 @@ cat <<EOF
      ./ns3 build && ./test.py -n -s ${own[0]}     # after an edit
      ./ns3 show targets                           # the programs ./ns3 run takes
 EOF
+# last, so the build's output does not bury it
+[ ${#notes[@]} -eq 0 ] || printf '%s\n' "" "${notes[@]}" >&2
