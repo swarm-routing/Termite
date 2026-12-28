@@ -1,0 +1,31 @@
+// Dev container (#146): GitHub Codespaces, or VS Code "Dev Containers: Reopen
+// in Container". The image carries a configured, built ns-3 tree at /opt/ns-3;
+// post-create.sh builds this checkout's module on it, beside swarm-core and
+// the harness at the releases ns3.yml pins, and runs its suite. (JSONC: comments are part of the format.)
+{
+  "name": "Termite (ns-3 debug)",
+
+  // Pinned by digest: `latest-debug` is a rolling tag, and two containers made
+  // from one commit should get the same toolchain. Bumping is manual, no bot
+  // reads this file:
+  //   docker pull ghcr.io/swarm-routing/ns3-dev:latest-debug
+  //   docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/swarm-routing/ns3-dev:latest-debug
+  // then put the digest and the date below, and open the container once.
+  // ghcr.io/swarm-routing/ns3-dev:latest-debug (ns-3.49, 2026-12-25)
+  "image": "ghcr.io/swarm-routing/ns3-dev@sha256:2423cff2a6314e8ef84cd11aa44fee1214b6bd0e014d964110ff076577f1f468",
+
+  // the image is amd64 only; an arm64 host emulates it, and has to pull it once
+  // by hand first (docs/development.md "Troubleshooting")
+  "runArgs": ["--platform=linux/amd64"],
+
+  // the image has no other user, and its ns-3 tree is root's
+  "remoteUser": "root",
+
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-vscode.cpptools", "ms-vscode.cmake-tools", "ms-python.python"]
+    }
+  }
+}

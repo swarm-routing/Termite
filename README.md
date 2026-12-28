@@ -46,7 +46,7 @@ After the build it prints the packets sent and received per flow, and a hash of 
 ##TRACE## decisions=3066 fnv=a7524c2f42e7e88f
 ```
 
-Installing it, `core/` without ns-3 included: [docs/install.md](docs/install.md). Building, testing and the comparison harness: [docs/development.md](docs/development.md).
+Installing it, `core/` without ns-3 included: [docs/install.md](docs/install.md). Building, testing and the comparison harness: [docs/development.md](docs/development.md). The repository also opens as a dev container (GitHub Codespaces, VS Code) that builds the module and runs its tests ([how](docs/development.md#docker-and-dev-containers)).
 
 ## How it works
 
@@ -67,9 +67,9 @@ sequenceDiagram
     A->>S: refreshes the trail to D
 ```
 
-Each node keeps a table of pheromone per neighbour and destination. The first copy of a packet it receives or overhears from source *s* through neighbour *r* adds pheromone for "*s* through *r*" (eq. 4.1); later copies add none. And every second all pheromone decays by a constant factor (eq. 4.2). So traffic lays and refreshes the trail back to its own source, and trails nobody uses fade.
+Each node keeps a table of pheromone per neighbour and destination. The first copy of a packet it receives or overhears from source *s* through neighbour *r* adds pheromone for "*s* through *r*" (eq. 4.1); later copies add none while the node still remembers the packet, among its last 256. Every second all pheromone decays by a constant factor (eq. 4.2). So traffic lays and refreshes the trail back to its own source, and trails nobody uses fade.
 
-A packet's next hop is drawn at random, never back to the neighbour it came from (eq. 4.3). A neighbour's weight is (pheromone for the destination + `Threshold`) ^ `Sensitivity`: with the defaults, 0 and 2, twice the pheromone is four times the weight. Several paths carry traffic at once, the stronger ones more of it.
+The next hop of a data packet or a route reply is drawn at random, never back to the neighbour it came from (eq. 4.3). A neighbour's weight is (pheromone for the destination + `Threshold`) ^ `Sensitivity`: with the defaults, 0 and 2, twice the pheromone is four times the weight. Several paths carry traffic at once, the stronger ones more of it. Route requests and seeds ignore the pheromone: they walk to any other neighbour with equal chance.
 
 Control packets only fill gaps: a node with an empty table sends hellos, every node sends a seed that walks 4 hops every 30 s, and data for an unknown destination is held while two route requests walk the network. In full: [docs/architecture.md](docs/architecture.md).
 
