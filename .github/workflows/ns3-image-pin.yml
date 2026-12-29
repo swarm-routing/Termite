@@ -20,4 +20,4 @@ permissions:
 
 jobs:
   ns3-image:
-    uses: swarm-routing/.github/.github/workflows/reusable-ns3-image-pin.yml@2d1ee074c052b86e1edeb5ab7a89af3aa56b95f1 # main@2026-12-29
+    uses: swarm-routing/.github/.github/workflows/reusable-ns3-image-pin.yml@d7e58e415dd7282e0d472016f94c04c0e155f94c # main@2026-12-29
