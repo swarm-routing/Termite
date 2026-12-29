@@ -69,7 +69,7 @@ jobs:
       # checks that it registers and runs clean (sanitizers included).
       run: routing-compare --scenario=paper --nNodes=20 --time=30 --runs=1 --protocols=termite
       determinism: termite-grid --seed={seed}
-      dual-roots: 'core/'
+      dual-roots: 'core/ tools/bench/'
       core-roots: 'core/'
       core-deps: swarm-routing/swarm-core@da601f31f88c42574b65530b8e6f8fed1f546351:core
     secrets:

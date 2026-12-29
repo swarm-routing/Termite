@@ -65,7 +65,7 @@ swarm-adapter:
 	@[ -z "$(SWARM_ADAPTER_REF)" ] || [ "$$(git -C "$(SWARM_ADAPTER_NS3)" describe --tags --exact-match 2>/dev/null)" = "$(SWARM_ADAPTER_REF)" ] || echo "make: $(SWARM_ADAPTER_NS3) is not at $(SWARM_ADAPTER_REF) (ns3.yml's tag): building on it as it is" >&2
 
 headers: org-tools swarm-core ## licence headers (org rule 1)
-	"$(ORG_DIR)/tools/checks/check-headers.sh" --dual core/ --core core/ --core-dep "$(SWARM_CORE_SRC)/core" .
+	"$(ORG_DIR)/tools/checks/check-headers.sh" --dual core/ --dual tools/bench/ --core core/ --core-dep "$(SWARM_CORE_SRC)/core" .
 
 check: lint test headers org-sync-check ## everything CI gates on
 
