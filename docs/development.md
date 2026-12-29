@@ -187,7 +187,7 @@ copy.
 
 | Workflow | Job (check name) | What it checks | Required |
 | --- | --- | --- | --- |
-| `core.yml` | `core` | `core/` alone: debug with strict warnings, ASan + UBSan, the `termite-core` CMake package, clang-format | yes |
+| `core.yml` | `core` | `core/` alone: debug with strict warnings, Release with `-fPIC` (as the vcpkg port is built), ASan + UBSan, the `termite-core` CMake package, clang-format | yes |
 | `ns3.yml` | `ci / ns-latest debug`, `ci / ns-latest sanitized` | the module builds with strict warnings on the swarm-core and ns3-tools releases, the test suites pass, the delivery smoke, determinism | yes |
 | `ns3.yml` | `ci / format` | clang-format-18 on every `.h`/`.cc` | yes |
 | `ns3.yml` | `ci / headers / licence` | licence headers, through the ns-3 CI | yes |
