@@ -15,6 +15,6 @@ permissions:
 
 jobs:
   doxygen:
-    uses: swarm-routing/.github/.github/workflows/reusable-doxygen.yml@1712d676f54edd1b68cf0d49efb8ed4fe81d023b # main@2026-12-29
+    uses: swarm-routing/.github/.github/workflows/reusable-doxygen.yml@a612464fe1a586ffd832bf6c9cb36a5e119c1f02 # main@2026-12-29
     with:
       doxyfile: "docs/api/Doxyfile"
