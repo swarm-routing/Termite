@@ -21,6 +21,12 @@ homepage = "https://swarm-routing.github.io/projects/Termite/"
 topics = ["termite", "stigmergy", "swarm-intelligence", "multipath-routing", "manet", "ad-hoc-routing", "routing-protocol", "ns-3", "network-simulation"]
 ruleset = "protocol"
 required_checks = ["check / org-sync", "headers / licence", "title / title", "core", "ci / ns-latest debug", "ci / ns-latest sanitized", "ci / format", "ci / headers / licence", "swarm-core / pin", "ns3-image / pin", "review / coderabbit"]
+# Run on main but gate nothing: reports (Scorecard, CodeQL, Sonar, Codecov), CodeRabbit's own
+# check run (review / coderabbit gates), the jobs that run on main only (canary, security-autofix,
+# notify, benchmark cells), doxygen, and the parts of the ns-3 CI beside its required legs
+# (swarm-routing/.github#177).
+# The release, label and dispatched jobs run on main's head too when they are started.
+optional_checks = ["analysis / Scorecard analysis", "Analyze (*)", "autofix / *", "cell / *", "ci / changes", "ci / ns-latest debug canary", "codecov / upload", "codecov/patch", "CodeRabbit", "doxygen / doxygen", "labels / *", "notify", "release / *", "SonarCloud Code Analysis", "tag"]
 # Merge through a merge queue (swarm-routing/.github#130); every workflow behind a required
 # check also runs on merge_group.
 merge_queue = true
