@@ -407,7 +407,9 @@ void RoutingProtocol::RecvControl(Ptr<Packet> p, Ipv4Address from, Ipv4Address /
         NS_LOG_DEBUG("no valid Termite control header from " << from);
         return;
     }
-    SendControl(m_router->onReceive(th.Get()));
+    const uint32_t life = m_life;
+    const Decision d = m_router->onReceive(th.Get());
+    if (life == m_life) SendControl(d);  // else a trace took the node down (#370)
 }
 
 void RoutingProtocol::SendControl(const Decision& d) {

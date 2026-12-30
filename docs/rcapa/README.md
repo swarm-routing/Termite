@@ -50,8 +50,8 @@ sequenceDiagram
 
 | ID | RCAPA | RCAPA ticket | Fixed in |
 |----|-------|--------------|----------|
-| TRM-001 | [core calls libm exp and pow, so native and WebAssembly builds differ by 1 ULP](rcapa-libm-exp-pow-differs-across-platforms.md) | [swarm-routing/Termite#259](https://github.com/swarm-routing/Termite/issues/259) | on `main` in swarm-routing/Termite#262 and swarm-routing/Termite#264; no release yet |
-| TRM-002 | [a node that overhears a hello reply before its own hello skips it, so its neighbours never learn it](rcapa-overheard-hello-reply-skips-first-hello.md) | [swarm-routing/Termite#260](https://github.com/swarm-routing/Termite/issues/260) | no defect against the fidelity sheet: [R05] §4.2.6 kept as written (maintainer decision 2026-12-02); no code change, pinned by `TestHelloOverheardReply` (swarm-routing/Termite#269) |
+| TRM-001 | [core calls libm exp and pow, so native and WebAssembly builds differ by 1 ULP](rcapa-libm-exp-pow-differs-across-platforms.md) | [swarm-routing/Termite#259](https://github.com/swarm-routing/Termite/issues/259) | swarm-routing/Termite#262 and swarm-routing/Termite#264; released in [v0.2.0](https://github.com/swarm-routing/Termite/releases/tag/v0.2.0) ([doi:10.5281/zenodo.25576958](https://doi.org/10.5281/zenodo.25576958)) |
+| TRM-002 | [a node that overhears a hello reply before its own hello skips it, so its neighbours never learn it](rcapa-overheard-hello-reply-skips-first-hello.md) | [swarm-routing/Termite#260](https://github.com/swarm-routing/Termite/issues/260) | no defect against the fidelity sheet: [R05] §4.2.6 kept as written (maintainer decision 2026-12-02); no code change, pinned by `TestHelloOverheardReply` (swarm-routing/Termite#269); released in [v0.2.0](https://github.com/swarm-routing/Termite/releases/tag/v0.2.0) ([doi:10.5281/zenodo.25576958](https://doi.org/10.5281/zenodo.25576958)) |
 
 ## Adding one: the ticket first
 

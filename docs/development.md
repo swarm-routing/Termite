@@ -93,9 +93,9 @@ docker run --rm -v "$PWD:/src/termite:ro" -v "$PWD/../swarm-adapter-ns3:/src/swa
 | What | Command | CI |
 | --- | --- | --- |
 | `core/` unit tests | `make core-test VCPKG_ROOT=/path/to/vcpkg` | `core` (core.yml) |
-| `core/` under ASan + UBSan | `cmake -S core -B build/sanitized -DCMAKE_BUILD_TYPE=Debug -DTERMITE_CORE_SANITIZE=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" && cmake --build build/sanitized -j && ctest --test-dir build/sanitized --output-on-failure` | `core` |
-| `core/` tests, then the ns-3 suites (`test.py -s termite` and swarm-core's), strict warnings as errors | `make test` | `ci / ns-latest debug` |
-| the same on the sanitized image | `make test NS3_IMAGE=ghcr.io/swarm-routing/ns3-dev:latest-sanitized` | `ci / ns-latest sanitized` |
+| `core/` under ASan + UBSan | `cmake -S core -B build/sanitized -DCMAKE_BUILD_TYPE=Debug -DTERMITE_CORE_SANITIZE=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" && cmake --build build/sanitized -j && ctest --test-dir build/sanitized --output-on-failure --no-tests=error` | `core` |
+| `core/` tests, then the ns-3 suites (`test.py -s termite` and swarm-core's), strict warnings as errors | `make test VCPKG_ROOT=/path/to/vcpkg` | `ci / ns-latest debug` |
+| the same on the sanitized image | `make test VCPKG_ROOT=/path/to/vcpkg NS3_IMAGE=ghcr.io/swarm-routing/ns3-dev:latest-sanitized` | `ci / ns-latest sanitized` |
 
 A passing suite prints `1 of 1 tests passed` for each module. CI also runs,
 on the image only: the delivery smoke (`routing-compare ... --protocols=termite`,
@@ -135,8 +135,24 @@ this checkout at `/src`; ns-3 is at `/opt/ns-3`, and `ns3-build-contrib
 --help` lists the build options. Set `NS3_IMAGE` for another profile
 (`ghcr.io/swarm-routing/ns3-dev:latest-sanitized`, or a pinned ns-3 release
 such as `3.48-debug`); the images are described in
-swarm-routing/sim-containers ("Which image"). There is no `.devcontainer/`
-yet.
+swarm-routing/sim-containers ("Which image").
+
+**Dev container** ([`.devcontainer/`](../.devcontainer/)): open the repository
+in GitHub Codespaces or in VS Code ("Dev Containers: Reopen in Container"), or
+run `devcontainer up --workspace-folder .`. It starts from
+`ghcr.io/swarm-routing/ns3-dev:latest-debug`, pinned by digest (how to bump it
+is beside the pin in `devcontainer.json`). `post-create.sh` clones the
+`dependencies:` of `.github/workflows/ns3.yml` (swarm-adapter-ns3 and
+sim-tools) beside this checkout at their tags, builds `termite` with them on
+the image's ns-3 tree, and runs its suite, `core/`'s tests included. A checkout
+of theirs already there is built as it is, and the script says at the end when
+it is not at the tag CI uses. Building runs that checkout's code with write
+access to your workspace, so keep only checkouts you trust there. The tree
+links to your checkout, so after an edit
+`./ns3 build && ./test.py -n -s termite` in `/opt/ns-3` compiles only what
+changed, and `./ns3 run "termite-grid --seed=1"` runs the example.
+`clang-format` and Docker are not in the image: run `make lint` and
+`make headers` on the host.
 
 ## Lint and format
 
@@ -144,28 +160,34 @@ CI formats C++ with clang-format 18 and the org's style file, which this
 repository does not copy:
 
 ```bash
-curl -fsSL -o /tmp/org.clang-format https://raw.githubusercontent.com/swarm-routing/.github/main/.clang-format
-git ls-files '*.h' '*.cc' | xargs clang-format-18 --style=file:/tmp/org.clang-format --dry-run --Werror   # check
-git ls-files '*.h' '*.cc' | xargs clang-format-18 --style=file:/tmp/org.clang-format -i                  # fix
+make lint             # check, as CI's format step
+make format           # fix
 make headers          # licence headers, and core/ includes only the standard library and swarm-core's core/
 make org-sync-check   # the org-managed files match the org templates
 make check            # lint, both test levels, headers and org-sync together
 ```
 
-`make lint`, `make format` and so `make check` call plain `clang-format`
-with no style option: they match CI only when `clang-format` on your `PATH`
-is version 18 and finds the org's style file. Use the two `clang-format-18`
-commands above instead, or link `clang-format` to `clang-format-18` and copy
-the style file to `.clang-format` (not committed) before `make check`.
+`make lint` and `make format` run `clang-format-18`; where version 18 has
+another name, such as plain `clang-format`, pass it:
 
-`make headers` and `make org-sync-check` fetch the org tools into
-`~/.cache/swarm-routing/`.
+```bash
+CLANG_FORMAT=clang-format make lint
+```
+
+`make lint`, `make format`, `make headers` and `make org-sync-check` fetch the
+org tools, the style file among them, into `~/.cache/swarm-routing/` on every
+run, so they need the network. They take the commit `.github/org-sync.lock`
+names, while CI's format step reads the style from the org's `main`: right
+after a style change there the two can differ, and `ORG_REF=main make lint`
+checks against `main`. An uncommitted `.clang-format` in the repository root
+replaces the org's style in both targets, and CI never sees it: delete a stray
+copy.
 
 ## CI map
 
 | Workflow | Job (check name) | What it checks | Required |
 | --- | --- | --- | --- |
-| `core.yml` | `core` | `core/` alone: debug with strict warnings, ASan + UBSan, the `termite-core` CMake package, clang-format | yes |
+| `core.yml` | `core` | `core/` alone: debug with strict warnings, Release with `-fPIC` (as the vcpkg port is built), ASan + UBSan, the `termite-core` CMake package, clang-format | yes |
 | `ns3.yml` | `ci / ns-latest debug`, `ci / ns-latest sanitized` | the module builds with strict warnings on the swarm-core and ns3-tools releases, the test suites pass, the delivery smoke, determinism | yes |
 | `ns3.yml` | `ci / format` | clang-format-18 on every `.h`/`.cc` | yes |
 | `ns3.yml` | `ci / headers / licence` | licence headers, through the ns-3 CI | yes |
@@ -203,11 +225,16 @@ What each release must show is [roadmap.md](roadmap.md).
 - **The first `core/` configure fails offline.** vcpkg downloads the
   registry and swarm-core's release tarball; configure once online, or point
   `SWARM_CORE_DIR` at a checkout's `core/`.
+- **The dev container fails on an arm64 host with "no matching manifest for
+  linux/arm64".** The container runs as `linux/amd64`, but the dev container
+  tool pulls the image for the host's platform. Pull it once by hand, then
+  open the container; it runs emulated, so slowly:
+  `docker pull --platform linux/amd64 "$(grep -o 'ghcr.io/[^"]*@sha256:[0-9a-f]*' .devcontainer/devcontainer.json)"`.
 - **A warning fails the build.** `--strict-warnings` turns warnings in this
   module's sources into errors (ns-3's and swarm-core's headers are exempt);
   `make core-test` uses the same flags for `core/`.
 - **`ci / format` fails but your editor's formatter agreed.** Use
-  clang-format 18 with the org's style file (see "Lint and format").
+  `make format` (see "Lint and format").
 - **`swarm-core / pin` went red on a PR that does not touch the lock.** A new
   swarm-core release is out; the org bot's bump PR fixes it, after which your
   PR passes again.

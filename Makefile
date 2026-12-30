@@ -35,14 +35,16 @@ build: swarm-adapter ## build what this repo ships
 test: core-test swarm-adapter ## the fast tests CI runs on every PR
 	$(NS3_RUN) --test swarm-core=/src/swarm-adapter-ns3 termite=/src/termite/ns3
 
+# CI's version (.github/workflows/core.yml, `ci / format`); CLANG_FORMAT=<binary> overrides it.
+CLANG_FORMAT ?= clang-format-18
 # The org .clang-format unless this repo ships its own, as CI's format check.
 CLANG_STYLE = $(if $(wildcard .clang-format),file,file:$(ORG_DIR)/.clang-format)
 
 lint: org-tools ## static checks, no changes
-	git ls-files "*.h" "*.cc" "*.cpp" "*.hpp" | xargs -r clang-format-18 --style="$(CLANG_STYLE)" --dry-run --Werror
+	git ls-files "*.h" "*.cc" "*.cpp" "*.hpp" | xargs -r "$(CLANG_FORMAT)" --style="$(CLANG_STYLE)" --dry-run --Werror
 
 format: org-tools ## apply the formatters
-	git ls-files "*.h" "*.cc" "*.cpp" "*.hpp" | xargs -r clang-format-18 --style="$(CLANG_STYLE)" -i
+	git ls-files "*.h" "*.cc" "*.cpp" "*.hpp" | xargs -r "$(CLANG_FORMAT)" --style="$(CLANG_STYLE)" -i
 
 clean: ## remove build outputs
 	rm -rf build dist
@@ -63,7 +65,7 @@ swarm-adapter:
 	@[ -z "$(SWARM_ADAPTER_REF)" ] || [ "$$(git -C "$(SWARM_ADAPTER_NS3)" describe --tags --exact-match 2>/dev/null)" = "$(SWARM_ADAPTER_REF)" ] || echo "make: $(SWARM_ADAPTER_NS3) is not at $(SWARM_ADAPTER_REF) (ns3.yml's tag): building on it as it is" >&2
 
 headers: org-tools swarm-core ## licence headers (org rule 1)
-	"$(ORG_DIR)/tools/checks/check-headers.sh" --dual core/ --core core/ --core-dep "$(SWARM_CORE_SRC)/core" .
+	"$(ORG_DIR)/tools/checks/check-headers.sh" --dual core/ --dual tools/bench/ --core core/ --core-dep "$(SWARM_CORE_SRC)/core" .
 
 check: lint test headers org-sync-check ## everything CI gates on
 
@@ -79,7 +81,7 @@ CORE_BUILD = build/core$(if $(SWARM_CORE_DIR),-local)
 core-test: ## core/ alone, no ns-3: CMake (vcpkg toolchain) + ctest with CI's strict warnings
 	@[ -n "$(SWARM_CORE_DIR)$(VCPKG_ROOT)" ] || { echo "make core-test: set VCPKG_ROOT (a vcpkg checkout) or SWARM_CORE_DIR (a swarm-core checkout's core/)" >&2; exit 2; }
 	cmake -S core -B $(CORE_BUILD) $(if $(SWARM_CORE_DIR),-DSWARM_CORE_DIR=$(SWARM_CORE_DIR),-DSWARM_CORE_DIR= -DCMAKE_TOOLCHAIN_FILE=$(VCPKG_ROOT)/scripts/buildsystems/vcpkg.cmake) \
-		&& cmake --build $(CORE_BUILD) && ctest --test-dir $(CORE_BUILD) --output-on-failure
+		&& cmake --build $(CORE_BUILD) && ctest --test-dir $(CORE_BUILD) --output-on-failure --no-tests=error
 
 # The release asset for swarm-routing/.github's reusable-release.yml, which sets
 # RELEASE_VERSION (locally: .cz.toml's version). A git archive of the commit, so

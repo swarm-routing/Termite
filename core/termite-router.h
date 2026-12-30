@@ -192,10 +192,13 @@ public:
     /// message-ID counter stay (fidelity "ch. 4: message IDs across a
     /// restart"). start() begins again, with fresh phases.
     ///
-    /// The output port and the observer may call reset() and start() (a trace
-    /// that crashes or restarts the node): inside a call or a timer of this
-    /// router they take effect, in order, when it returns, so nothing is
-    /// cleared under a loop and no timer of the old life is left running.
+    /// The output port and the observer may call reset(), or reset() and then
+    /// start(), from inside a call or a timer of this router (a trace that
+    /// crashes or restarts the node). When that call or timer ends, the old
+    /// state is gone, a timer of the old life may stay in the scheduler but
+    /// does nothing, and a start leaves one chain of each timer that acts
+    /// (TestResetInsideCallback). It still finishes: the decision a call
+    /// returns can be of the old life.
     void reset();
 
     /// The local transport sends a data packet to `destination`. Unicast with
@@ -303,6 +306,9 @@ private:
     std::uint32_t nextMessageId();
     /// onControlSent for a RREQ or RREP this node sends (docs/observer.md).
     void reportControlSent(PacketType type, bool broadcast = false);
+    /// Reports a control packet of this node's own (Unicast or Broadcast, with
+    /// its header) and hands it to the output port.
+    void send(const Decision& d);
     /// Starts a run of hellos unless one is running (#201): the first after
     /// U[0, helloPhase), then one every hello period while the table is empty.
     void startHello();
@@ -321,18 +327,28 @@ private:
     Decision receive(const PacketHeader& header);
     /// Reports a data decision (docs/observer.md) and returns it.
     Decision observed(const PacketHeader& header, Decision d);
-    /// The table writes, each reporting an entry that appears or disappears
-    /// (onRouteChanged) so the observer sees every change.
-    bool setCell(NodeAddress dest, NodeAddress neighbor, double value);
-    void eraseNeighborCells(NodeAddress neighbor);
-    void eraseColumn(NodeAddress dest);
+    /// A table entry that appeared or disappeared.
+    struct RouteChange {
+        NodeAddress dest;
+        NodeAddress neighbor;
+        bool added;
+    };
+    using RouteChanges = std::vector<RouteChange>;
+    /// The table writes, each noting an entry that appears or disappears in
+    /// `changes`. The caller reports them (onRouteChanged, in this order) once
+    /// the table and the neighbours are whole again: a report may call the
+    /// router, so none goes out from inside a walk over either.
+    void setCell(NodeAddress dest, NodeAddress neighbor, double value, RouteChanges& changes);
+    void eraseNeighborCells(NodeAddress neighbor, RouteChanges& changes);
+    void eraseColumn(NodeAddress dest, RouteChanges& changes);
+    void report(const RouteChanges& changes);
     /// onStateSize when the entry count differs from the last report.
     void reportState();
     /// Eq. 4.1 once per packet per node: P(previousHop, source) += γc.
     /// True when this packet was new here (the deposited-ID record).
     bool depositOnce(const PacketHeader& header);
-    bool addNeighbor(NodeAddress neighbor);
-    bool addColumn(NodeAddress destination);
+    bool addNeighbor(NodeAddress neighbor, RouteChanges& changes);
+    bool addColumn(NodeAddress destination, RouteChanges& changes);
     void scheduleDecay();
 
     NodeAddress self_;

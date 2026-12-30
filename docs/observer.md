@@ -18,6 +18,32 @@ and compares the traces).
 | `onDataDecision(dest, action)` | each data packet originated or received: Unicast (forwarded), Queue (held for a route request), Drop, Deliver; and each held packet again when it is released (Unicast or Drop); and a data packet its next hop could not receive, again when it is resent or dropped (`onUndelivered`, #202). A held packet dropped at the rreq timeout is reported to the output port (`IRouterOutput::discard`), not here | an overheard frame (`None`) and control packets are not data decisions |
 | `onStateSize(entries, bytes)` | after `onReceive`, `decay` and `onLinkLost`, when the cell count changed | `bytes = entries * kStateBytesPerEntry` (16: two addresses and a double) |
 
+## Calling the router from a report
+
+A sink must not call the router from inside a report: an observer only reads.
+One that needs to send or deliver a packet, or to take a link down, schedules
+it instead. The exception is the node's lifecycle: a sink may call `Shutdown`,
+`Crash` and `Start` directly (`Router::reset` and `Router::start` in the core).
+They take effect when the call that reported ends. A packet reported in that
+call is not sent, also when the node is up again at once
+(`DownFromSinkTestCase` in the ns-3 suite, for each of the five trace sources).
+
+If a sink makes another call anyway, memory and the table stay sound. A report
+goes out only after the change it describes is complete: the router finishes
+writing the table and the neighbour set, then sends the `onRouteChanged`
+events, in the order of the changes. No report leaves from inside a walk over
+the router's own state (#368; `TestReportReentry`, and at random from every
+report and output call `TestReportReentryRandom`). Two things do not hold then
+(#370):
+
+- The events of nested changes are not an ordered record. The nested call's
+  events come before the rest of the outer batch, so the last event about a
+  cell can say the opposite of what the table holds.
+- The decision a call returns can be out of date. If the nested call makes the
+  router release the packet that `originate` or `onReceive` is holding,
+  `release` comes first and the call still returns Queue. The ns-3 adapter then
+  defers a packet the core no longer holds.
+
 ## How the pheromone is counted
 
 Termite's state rides inside **data** packets: the header of a data packet
@@ -48,6 +74,10 @@ From there the events above reach swarm-core's `SwarmRoutingBase`
 sources `ControlTx`, `ControlRx`, `RouteChanged`, `DataDecision` and
 `StateSize`, the per-node counters of `GetRouterStats()`, and
 `SwarmRoutingHelper::CollectStats` over a set of nodes.
+
+What a trace sink may expect when it calls `Start`, `Shutdown` or `Crash` on a
+node itself, and why it should schedule the call instead, is the adapter's rule:
+[swarm-adapter-ns3, `docs/adopters.md`](https://github.com/swarm-routing/swarm-adapter-ns3/blob/main/docs/adopters.md).
 
 `ObserverTestCase` in `ns3/test/termite-test-suite.cc` (`test.py -s termite`)
 covers it on a four-node diamond: `RouteChanged`, `DataDecision` and

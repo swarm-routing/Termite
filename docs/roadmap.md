@@ -36,13 +36,15 @@ flowchart LR
     V01 --> V02 --> V03 --> V10
 
     style V01 fill:#e2f0ed,stroke:#0f7f70,stroke-width:2px
-    style V02 fill:#fff8e6,stroke:#c48f00,stroke-dasharray:4 3
+    style V02 fill:#e2f0ed,stroke:#0f7f70,stroke-width:2px
     style V03 fill:#fff8e6,stroke:#c48f00,stroke-dasharray:4 3
     style V10 fill:#f6dede,stroke:#c0392b,stroke-width:2px
 ```
 
 Green is shipped, amber is planned. v0.1.0 shipped on 2026-11-11
-([release v0.1.0](https://github.com/swarm-routing/Termite/releases/tag/v0.1.0)).
+([release v0.1.0](https://github.com/swarm-routing/Termite/releases/tag/v0.1.0)),
+v0.2.0 on 2026-12-23
+([release v0.2.0](https://github.com/swarm-routing/Termite/releases/tag/v0.2.0)).
 
 ## What blocks what
 

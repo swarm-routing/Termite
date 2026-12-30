@@ -7,6 +7,8 @@
 #include "termite-core-tests.h"
 
 #include <algorithm>
+#include <functional>
+#include <utility>
 
 namespace termite::core::test {
 
@@ -153,6 +155,179 @@ void TestObserverIsReadOnly(Checker& c) {
             "and the observer did see the run");
     // A second, differently seeded run still differs: the check has power.
     c.check(RunObservedGrid(6, nullptr) != without, "another seed: another trace");
+}
+
+void TestReportReentry(Checker& c) {
+    // A trace sink or the output port may call the router again from inside a
+    // report. Each case gave a wrong table or never returned while reports
+    // went out in the middle of a walk over the router's own state (#368).
+    struct Reenter : Recorder, IRouterOutput {
+        std::function<void(const Route&)> onRoute;
+        std::function<void()> onDecision, onRelease;
+        std::vector<NodeAddress> released;
+        void onRouteChanged(NodeAddress d, NodeAddress n, bool added) override {
+            Recorder::onRouteChanged(d, n, added);
+            if (onRoute) onRoute({d, n, added});
+        }
+        void onDataDecision(NodeAddress d, RouteAction a) override {
+            Recorder::onDataDecision(d, a);
+            if (auto call = std::exchange(onDecision, nullptr)) call();
+        }
+        void sendControl(const Decision&) override {}
+        void release(NodeAddress d, const std::vector<Decision>&) override {
+            released.push_back(d);
+            if (auto call = std::exchange(onRelease, nullptr)) call();
+        }
+        void discard(NodeAddress, std::size_t) override {}
+    };
+    const auto connect = [](Harness& h, Reenter& r) {
+        h.router.setObserver(&r);
+        h.router.setOutput(&r);
+    };
+
+    // A new column (source 8), then a new neighbour (4): each report of a new
+    // cell loses the link it names, under the walk over the neighbours.
+    for (const PacketHeader& first : {dataFrame(8, 0, 1, 0, 9), dataFrame(4, 0, 4, 0, 9)}) {
+        Harness h(0);
+        Reenter r;
+        connect(h, r);
+        for (NodeAddress n : {1u, 2u, 3u})
+            h.router.onReceive(dataFrame(n, 0, n, 0, 1));
+        r.onRoute = [&](const Recorder::Route& change) {
+            if (change.added) h.router.onLinkLost(change.next);
+        };
+        c.check(h.router.onReceive(first).action == RouteAction::Deliver, "the packet arrives");
+        c.check(h.router.neighbors().empty() && h.router.table().empty(),
+                "every link a report named is lost, and its cells with it");
+    }
+
+    // One packet makes two pending destinations known. The first release, or
+    // the first decision about a held packet, hears another packet, which
+    // releases the second.
+    for (const bool fromRelease : {true, false}) {
+        Harness h(0);
+        Reenter r;
+        connect(h, r);
+        h.router.onReceive(dataFrame(1, 0, 1, 0, 1));
+        c.check(h.router.originate(8).action == RouteAction::Queue &&
+                    h.router.originate(9).action == RouteAction::Queue,
+                "two destinations pend");
+        const auto hear = [&] { h.router.onReceive(dataFrame(1, 0, 1, 0, 2)); };
+        // The arrival's own deposit reports no decision before the release.
+        (fromRelease ? r.onRelease : r.onDecision) = hear;
+        h.router.onReceive(dataFrame(8, 0, 9, 0, 3));
+        std::ranges::sort(r.released);
+        c.check(r.released == std::vector<NodeAddress>{8, 9}, "each is released once");
+        c.check(h.router.held() == 0 && !h.router.requesting(8) && !h.router.requesting(9),
+                "and nothing is left held");
+    }
+
+    // Decay removes two rows at the floor; the report of the first hears the
+    // second neighbour, whose row must then stay.
+    Harness h(0);
+    Reenter r;
+    connect(h, r);
+    h.router.onReceive(dataFrame(1, 0, 1, 0, 1));
+    h.router.onReceive(dataFrame(2, 0, 2, 0, 1));
+    bool heard = false;
+    r.onRoute = [&](const Recorder::Route& change) {
+        if (change.added || heard) return;
+        heard = true;
+        h.router.onReceive(dataFrame(2, 0, 2, 0, 2));
+    };
+    for (int i = 0; i < 100 && !heard; ++i)
+        h.router.decay();
+    c.check(heard, "the rows decay to the floor");
+    c.check(h.router.neighbors() == std::set<NodeAddress>{2}, "the neighbour just heard stays");
+    c.check(h.router.table().size() == 1 && h.router.table().get(2, 2) > Config{}.pheromoneFloor,
+            "with its cell, and no cell of another");
+}
+
+void TestReportReentryRandom(Checker& c) {
+    // Every report and every output call may call the router again, up to three
+    // deep, with a random packet, send, lost link, failed send, decay or
+    // restart. Nothing it walks or reads afterwards may be gone (ASan), and
+    // the table stays whole: a cell for each neighbour in each column.
+    struct Fuzz : swarm::core::IRouterObserver, IRouterOutput {
+        Fuzz(Router& router, std::uint64_t seed) : r(router), rng(seed) {}
+        Router& r;
+        SeededRng rng;
+        int depth = 0;
+        std::uint32_t id = 0;
+        PacketHeader sent;           // the last packet the router sent on
+        std::set<std::string> from;  // the reports that called back
+        void act() {
+            const auto a = static_cast<NodeAddress>(1 + rng.uniformInt(6));
+            const auto b = static_cast<NodeAddress>(rng.uniformInt(9));
+            const auto n = static_cast<NodeAddress>(1 + rng.uniformInt(4));
+            const int kind = rng.uniformInt(17);
+            const auto ttl = static_cast<std::uint8_t>(rng.uniformInt(5));
+            PacketHeader h = dataFrame(a, b, n, 0, ++id, ttl);
+            if (kind < 5) {
+                if (const auto d = r.onReceive(h); d.action == RouteAction::Unicast)
+                    sent = *d.message;
+            } else if (kind < 8) {
+                h.type = static_cast<PacketType>(2 + rng.uniformInt(4));
+                if (h.type == PacketType::Hello) h.nextHop = kInvalidAddress;
+                r.onReceive(h);
+            } else if (kind < 11) {
+                r.originate(b);
+            } else if (kind < 12) {
+                r.onLinkLost(n);
+            } else if (kind < 13) {
+                r.onUndelivered(dataFrame(a, b, 0, n, ++id, 4), kInvalidAddress);
+            } else if (kind < 15) {
+                // Up to 30 periods: a row nothing refreshes decays to the
+                // floor and goes in about 22.
+                for (int i = rng.uniformInt(30); i >= 0; --i)
+                    r.decay();
+            } else if (kind < 16) {
+                // The next hop bounces the last packet back.
+                h = sent;
+                std::swap(h.previousHop, h.nextHop);
+                r.onReceive(h);
+            } else if (rng.uniformInt(4) == 0) {
+                r.reset();
+                r.start();
+            }
+        }
+        void report(const char* name) {
+            if (depth >= 3 || rng.uniformInt(3) != 0) return;
+            from.insert(name);
+            ++depth;
+            act();
+            --depth;
+        }
+        void onControlSent(std::uint8_t, bool, std::uint32_t) override { report("sent"); }
+        void onControlReceived(std::uint8_t, std::uint32_t) override { report("received"); }
+        void onRouteChanged(NodeAddress, NodeAddress, bool) override { report("route"); }
+        void onDataDecision(NodeAddress, RouteAction) override { report("decision"); }
+        void onStateSize(std::uint32_t, std::uint32_t) override { report("state"); }
+        void sendControl(const Decision&) override { report("output"); }
+        void release(NodeAddress, const std::vector<Decision>&) override { report("release"); }
+        void discard(NodeAddress, std::size_t) override { report("discard"); }
+    };
+    std::set<std::string> from;
+    bool whole = true;
+    for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+        Config config;
+        config.deadEndBounce = seed % 2 == 0;
+        Harness h(0, config, seed);
+        Fuzz f(h.router, seed + 100);
+        h.router.setObserver(&f);
+        h.router.setOutput(&f);
+        h.router.start();
+        for (int i = 1; i <= 200; ++i) {
+            f.act();
+            h.events.runUntil(0.05 * i);
+            const auto& table = h.router.table();
+            whole =
+                whole && table.size() == table.destinations().size() * h.router.neighbors().size();
+        }
+        from.merge(f.from);
+    }
+    c.check(whole, "the table has a cell for each neighbour in each column, and no other");
+    c.check(from.size() == 8, "every report and output call called back");
 }
 
 }  // namespace termite::core::test

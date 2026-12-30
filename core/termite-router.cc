@@ -106,14 +106,16 @@ void Router::clear() {
         timers_.cancel(request.timeout);
     pending_.clear();
     heldCount_ = 0;
+    RouteChanges changes;
     for (NodeAddress d : table_.destinations())
-        eraseColumn(d);
+        eraseColumn(d, changes);
     neighbors_.clear();
     forwarded_.clear();
     deposited_.clear();
     failedHops_.clear();
     droppedOnTtl_ = false;
     started_ = false;
+    report(changes);
     reportState();
 }
 
@@ -160,8 +162,7 @@ void Router::helloTick(std::uint64_t run) {
     hello.previousHop = self_;
     hello.messageId = nextMessageId();
     hello.ttl = 1;
-    reportControlSent(PacketType::Hello, true);
-    if (output_) output_->sendControl(Decision::broadcast(hello));
+    send(Decision::broadcast(hello));
     helloTimer_ = timers_.scheduleCancellable(config_.helloPeriod,
                                               [this, alive = std::weak_ptr<char>(alive_), run] {
                                                   if (alive.expired()) return;
@@ -189,8 +190,7 @@ void Router::replyHello(NodeAddress to) {
                          reply.nextHop = to;
                          reply.messageId = nextMessageId();
                          reply.ttl = 1;
-                         reportControlSent(PacketType::Hello);
-                         output_->sendControl(Decision::unicast(to, reply));
+                         send(Decision::unicast(to, reply));
                      });
 }
 
@@ -216,8 +216,7 @@ void Router::seed() {
     s.ttl = config_.seedTtl;
     const Decision d = walk(s, kInvalidAddress);
     if (d.action != RouteAction::Unicast) return;
-    reportControlSent(PacketType::Seed);
-    output_->sendControl(d);
+    send(d);
 }
 
 void Router::scheduleDecay() {
@@ -305,7 +304,7 @@ Decision Router::receive(const PacketHeader& header) {
             // gives no amount (eq. 4.1 only adds); repo choice (#6): the cell
             // drops to the floor, the least pheromone a known cell can hold.
             if (table_.contains(header.destination, from))
-                setCell(header.destination, from, config_.pheromoneFloor);
+                table_.set(header.destination, from, config_.pheromoneFloor);
             return forward(header, from);
         }
         return addressed ? Decision::drop() : Decision::none();
@@ -430,8 +429,7 @@ void Router::request(NodeAddress destination) {
         rreq.ttl = config_.rreqTtl;
         const Decision d = walk(rreq, kInvalidAddress);
         if (d.action != RouteAction::Unicast) continue;
-        reportControlSent(PacketType::RouteRequest);
-        if (output_) output_->sendControl(d);
+        send(d);
     }
 }
 
@@ -443,7 +441,10 @@ void Router::releaseKnown() {
         if (knows(destination)) known.push_back(destination);
     for (NodeAddress destination : known) {
         if (resetPending_) return;  // the last release took the node down
+        // A report or a release below may call the router again, and that call
+        // may have released this destination already, or lost it.
         auto it = pending_.find(destination);
+        if (it == pending_.end() || !knows(destination)) continue;
         const auto held = std::move(it->second.held);
         timers_.cancel(it->second.timeout);
         pending_.erase(it);
@@ -454,8 +455,10 @@ void Router::releaseKnown() {
             // A dropped one keeps the held header, so the adapter can tell
             // which held copy each decision is for (CodeRabbit on #248).
             if (!d.message) d.message = header;
-            decisions.push_back(observed(header, d));
+            decisions.push_back(d);
         }
+        for (std::size_t i = 0; i < held.size(); ++i)
+            observed(held[i].first, decisions[i]);
         if (output_) output_->release(destination, decisions);
     }
 }
@@ -474,6 +477,14 @@ void Router::onRequestTimeout(NodeAddress destination, std::uint64_t generation)
 void Router::reportControlSent(PacketType type, bool broadcast) {
     if (observer_)
         observer_->onControlSent(static_cast<std::uint8_t>(type), broadcast, kPacketWireSize);
+}
+
+void Router::send(const Decision& d) {
+    if (!d.message) return;
+    reportControlSent(d.message->type, d.action == RouteAction::Broadcast);
+    // The report may have taken the node down (reset): then nothing leaves,
+    // also when it is up again already (#370).
+    if (output_ && !resetPending_) output_->sendControl(d);
 }
 
 Decision Router::forward(PacketHeader header, NodeAddress arrival,
@@ -536,16 +547,20 @@ bool Router::depositOnce(const PacketHeader& header) {
     // IDs deposited for, overheard ones included (fidelity "deposited-ID
     // record size").
     if (!deposited_.record(keyOf(header))) return false;
-    if (!addNeighbor(header.previousHop)) return true;
+    RouteChanges changes;
     // The table never holds a column for this node itself (§4.2.1).
-    if (header.source == self_ || !addColumn(header.source)) return true;
-    // Eq. 4.1 with the ceiling of §4.2.4.
-    const double value = table_.get(header.source, header.previousHop) + config_.deposit;
-    setCell(header.source, header.previousHop, std::min(value, config_.pheromoneCeiling));
+    if (addNeighbor(header.previousHop, changes) && header.source != self_ &&
+        addColumn(header.source, changes)) {
+        // Eq. 4.1 with the ceiling of §4.2.4.
+        const double value = table_.get(header.source, header.previousHop) + config_.deposit;
+        setCell(header.source, header.previousHop, std::min(value, config_.pheromoneCeiling),
+                changes);
+    }
+    report(changes);
     return true;
 }
 
-bool Router::addNeighbor(NodeAddress neighbor) {
+bool Router::addNeighbor(NodeAddress neighbor, RouteChanges& changes) {
     if (neighbor == self_ || neighbor == kInvalidAddress) return false;
     if (neighbors_.count(neighbor) != 0) return true;
     // Fidelity "ch. 4: bounds": a new neighbour adds a row (a cell in every
@@ -558,20 +573,20 @@ bool Router::addNeighbor(NodeAddress neighbor) {
     if (table_.size() + needed > table_.capacity()) return false;
     neighbors_.insert(neighbor);
     for (NodeAddress d : destinations)
-        setCell(d, neighbor, config_.initialPheromone);
+        setCell(d, neighbor, config_.initialPheromone, changes);
     if (newColumn) {
         for (NodeAddress n : neighbors_)
-            setCell(neighbor, n, config_.initialPheromone);
+            setCell(neighbor, n, config_.initialPheromone, changes);
     }
     return true;
 }
 
-bool Router::addColumn(NodeAddress destination) {
+bool Router::addColumn(NodeAddress destination, RouteChanges& changes) {
     if (destination == self_) return false;
     if (knows(destination)) return true;
     if (table_.size() + neighbors_.size() > table_.capacity()) return false;
     for (NodeAddress n : neighbors_)
-        setCell(destination, n, config_.initialPheromone);
+        setCell(destination, n, config_.initialPheromone, changes);
     return true;
 }
 
@@ -603,14 +618,16 @@ void Router::decay() {
     // floor removes the neighbour; a column all at the floor goes, but a
     // neighbour's column only once its row has gone too. Removing the rows
     // takes only cells at the floor, so no column's verdict changes.
+    RouteChanges changes;
     for (std::size_t r = 0; r < rows.size(); ++r) {
         if (rowHolds[r]) continue;
-        eraseNeighborCells(rows[r]);
+        eraseNeighborCells(rows[r], changes);
         neighbors_.erase(rows[r]);
     }
     for (NodeAddress d : decayedColumns) {
-        if (neighbors_.count(d) == 0) eraseColumn(d);
+        if (neighbors_.count(d) == 0) eraseColumn(d, changes);
     }
+    report(changes);
     reportState();
     helloIfEmpty();
 }
@@ -618,7 +635,9 @@ void Router::decay() {
 void Router::onLinkLost(NodeAddress neighbor) {
     const Entry entry(*this);
     // Fidelity "ch. 4: a neighbour lost by communications failure".
-    if (neighbors_.erase(neighbor) != 0) eraseNeighborCells(neighbor);
+    RouteChanges changes;
+    if (neighbors_.erase(neighbor) != 0) eraseNeighborCells(neighbor, changes);
+    report(changes);
     reportState();
     helloIfEmpty();
 }
@@ -667,30 +686,31 @@ const std::set<NodeAddress>& FailedHops::add(const PacketKey& key, NodeAddress n
     return it->second;
 }
 
-bool Router::setCell(NodeAddress dest, NodeAddress neighbor, double value) {
+void Router::setCell(NodeAddress dest, NodeAddress neighbor, double value, RouteChanges& changes) {
     const bool added = !table_.contains(dest, neighbor);
-    if (!table_.set(dest, neighbor, value)) return false;
-    if (added && observer_) observer_->onRouteChanged(dest, neighbor, true);
-    return true;
+    if (table_.set(dest, neighbor, value) && added && observer_)
+        changes.push_back({dest, neighbor, true});
 }
 
-void Router::eraseNeighborCells(NodeAddress neighbor) {
-    std::vector<NodeAddress> dests;
+void Router::eraseNeighborCells(NodeAddress neighbor, RouteChanges& changes) {
     if (observer_) {
         for (NodeAddress d : table_.destinations())
-            if (table_.contains(d, neighbor)) dests.push_back(d);
+            if (table_.contains(d, neighbor)) changes.push_back({d, neighbor, false});
     }
     table_.eraseNeighbor(neighbor);
-    for (NodeAddress d : dests)
-        observer_->onRouteChanged(d, neighbor, false);
 }
 
-void Router::eraseColumn(NodeAddress dest) {
-    std::vector<swarm::core::PheromoneTable::Entry> cells;
-    if (observer_) cells = table_.entries(dest);
+void Router::eraseColumn(NodeAddress dest, RouteChanges& changes) {
+    if (observer_) {
+        for (const auto& e : table_.row(dest))
+            changes.push_back({dest, e.neighbor, false});
+    }
     table_.eraseDestination(dest);
-    for (const auto& e : cells)
-        observer_->onRouteChanged(dest, e.neighbor, false);
+}
+
+void Router::report(const RouteChanges& changes) {
+    for (const RouteChange& change : changes)
+        if (observer_) observer_->onRouteChanged(change.dest, change.neighbor, change.added);
 }
 
 void Router::reportState() {
