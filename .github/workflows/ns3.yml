@@ -64,6 +64,9 @@ jobs:
       # Older images may predate these options: automatic `latest` legs only.
       strict-warnings: ${{ inputs.ns3-versions == '' }}
       coverage: ${{ inputs.ns3-versions == '' }}
+      # without gcov's branches for exceptions, Codecov counts a line as covered
+      # when its real conditions are tested (swarm-routing/.github#193)
+      coverage-branch-filter: true
       sonar: ${{ inputs.ns3-versions == '' }}
       # The harness runs the arm, as ns3-tools runs its stock arms: the smoke
       # checks that it registers and runs clean (sanitizers included).
