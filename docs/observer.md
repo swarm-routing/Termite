@@ -24,12 +24,14 @@ A sink must not call the router from inside a report: an observer only reads.
 One that needs to send or deliver a packet, or to take a link down, schedules
 it instead. The exception is the node's lifecycle: a sink may call `Shutdown`,
 `Crash` and `Start` directly (`Router::reset` and `Router::start` in the core).
-They take effect when the call that reported ends. The router then sends
-nothing more through `IRouterOutput`, but the decision that `onReceive`,
-`originate` or `onUndelivered` returns can still be of the old life: a host that
-uses the core directly must drop it. The ns-3 adapter does, so there a packet
-reported in that call is not sent, also when the node is up again at once
-(`DownFromSinkTestCase` in the ns-3 suite, for each of the five trace sources).
+They take effect when the call that reported ends. The router then sends no
+more control (`IRouterOutput::sendControl`), but a data decision it still hands
+out can be of the old life: one that `onReceive`, `originate` or
+`onUndelivered` returns, or those for held packets that come through
+`IRouterOutput::release`. A host that uses the core directly must drop them.
+The ns-3 adapter does, so there a packet reported in that call is not sent,
+also when the node is up again at once (`DownFromSinkTestCase` in the ns-3
+suite, for each of the five trace sources).
 
 If a sink makes another call anyway, memory and the table stay sound. A report
 goes out only after the change it describes is complete: the router finishes

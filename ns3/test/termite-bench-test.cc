@@ -9,6 +9,8 @@
 #include "ns3/abort.h"
 #include "ns3/routing-bench-arm.h"
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -37,10 +39,10 @@ public:
 private:
     /// The harness's output, from a child process: it seeds the simulator and
     /// keeps its books in globals, which the other cases must not inherit.
-    static std::string RunHarness(std::vector<std::string> words) {
-        char path[] = "/tmp/termite-bench-test-XXXXXX";
-        const int fd = mkstemp(path);
-        NS_ABORT_MSG_IF(fd < 0, "mkstemp failed");
+    std::string RunHarness(std::vector<std::string> words) {
+        const std::string path = CreateTempDirFilename("termite-bench-test.txt");
+        const int fd = open(path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, S_IRUSR | S_IWUSR);
+        NS_ABORT_MSG_IF(fd < 0, "cannot open " << path);
         std::vector<char*> argv;
         for (std::string& w : words)
             argv.push_back(w.data());
@@ -62,7 +64,6 @@ private:
         close(fd);
         std::ostringstream out;
         out << std::ifstream(path).rdbuf();
-        std::remove(path);
         return status == 0 ? out.str() : "";
     }
 
