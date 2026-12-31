@@ -35,11 +35,15 @@ endif()
 # module CMakeLists for library tokens, and `termite` must also build alone
 # (routing-bench README, "Registering an arm").
 set(termite_bench_sources)
+set(termite_bench_tests)
 set(termite_bench_libs)
 set(termite_bench_module routing-bench)
 if(EXISTS ${PROJECT_SOURCE_DIR}/contrib/${termite_bench_module}/CMakeLists.txt
    AND termite_bench_module IN_LIST ns3-all-enabled-modules)
   set(termite_bench_sources helper/termite-bench-arms.cc)
+  # its test (#347), added to the suite below
+  set(termite_bench_tests test/termite-bench-test.cc)
+  set_source_files_properties(test/termite-test-suite.cc PROPERTIES COMPILE_DEFINITIONS TERMITE_ROUTING_BENCH)
   set(termite_bench_lib lib${termite_bench_module})
   set(termite_bench_libs ${${termite_bench_lib}})
 endif()
@@ -67,4 +71,5 @@ build_lib(
     ${termite_core_dir}/test/test-observer.cc
     ${termite_core_dir}/test/test-router.cc
     test/termite-test-suite.cc
+    ${termite_bench_tests}
 )

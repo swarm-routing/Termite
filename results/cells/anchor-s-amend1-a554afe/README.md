@@ -26,6 +26,21 @@ its CI excluding 0. P's stage-1 PASS stands, so #5's outcome table gives
 still scored on #6's run). The numbers are in [`reading.txt`](reading.txt),
 the script's output verbatim. Nothing on this page is computed by hand.
 
+### Correction: termite's `# drops` values
+
+The `# drops termite` lines of these cells, and the termite "job-level
+`# drops mac=`" means [`reading.txt`](reading.txt) and [`h1.txt`](h1.txt) quote
+from them (27.91 % at 25 m/s, 50.36 % at 250 m/s), count MAC loss events, not
+packets: a packet that is resent and lost again counts twice, so the causes sum
+to 127 to 152 % ([#347](https://github.com/swarm-routing/Termite/issues/347)).
+Do not read them as shares of the packets. The same runs with per-packet fates
+are in run H1 (the 25 and 250 m/s termite `##RUN##` rows are identical), whose
+[`reading.txt`](../anchor-h1-5662a8a/reading.txt) gives the MAC share as #5
+defines it, `termMac + termTx`: 59.26 % at 25 m/s and 86.49 % at 250 m/s.
+
+No verdict changes: the MAC shares are reported, not gated, and the gates read
+PDR and hops. The files stay as they were collected.
+
 ## Files
 
 | File | What |

@@ -43,6 +43,10 @@ public:
     // CountMacDataDrop to the same trace), and the harness's Mac fate, written
     // after it, would replace a booking made there.
     void ConnectTraces(bench::RunContext& run, bench::Measurement& m) override {
+        // Termite resends a packet the MAC gave up on (#202), so its loss
+        // events outnumber its lost packets: `# drops` takes its causes from
+        // the per-packet book (#347). The book has no key under TCP.
+        if (run.transport != "tcp") m.TrackPacketFate();
         BookTtlDrops(run, m);
     }
 
